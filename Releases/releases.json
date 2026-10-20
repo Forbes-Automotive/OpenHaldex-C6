@@ -248,8 +248,8 @@
       "notes": "Every generation brought in line with the Haldex units' own code: correct lock bytes in OEM and Standalone, the unit's own fault / limp / over-temp warnings on a new Haldex Warning card, Follow ABS (on by default), Volvo P2 facelift reply decode and the Volvo Gen5 SPC unit. Run Learn Haldex again after updating. Re-released 2026-11-03 with the V11.00.4 lock fixes: OEM-mode frame edits back to V10 on Gen1/2/4/0CQ/0AY (the car's brake bits no longer cut the lock), FWD turns the Gen1/2 pump off.",
       "firmware": {
         "path": "V11.00.0/firmware.bin",
-        "size": 1782272,
-        "sha256": "dafd64d75d13c3e2b90d01a9a88cec52ac1f265c0e4c67ab071f928abb125942"
+        "size": 1782176,
+        "sha256": "a3fe76675aa09d021f4396247414f5f8e8d4e6952916f19932e8489a7088f1a6"
       },
       "filesystem": {
         "path": "V11.00.0/littlefs.bin",
@@ -316,13 +316,13 @@
       "notes": "Stock no longer latches high lock, bus-silence zeroing, BLE boot-loop and heap fixes, platform 55.03.312, Long Learn rework, stopped CAN controllers restarted.",
       "firmware": {
         "path": "V9.00.6/firmware.bin",
-        "size": 1762032,
-        "sha256": "56def3948e1cfd1feec8d566ac32dc17de681aabf93155e9e86e016a50f0b02c"
+        "size": 1763152,
+        "sha256": "b82dbae74d9e220d3cb71c6960d7e2d0be313946f9625f97155bdf296148393f"
       },
       "filesystem": {
         "path": "V9.00.6/littlefs.bin",
         "size": 458752,
-        "sha256": "721280c92a2678445bf99d2a39e036f505974c93484076e6e18526c7a740a5e6"
+        "sha256": "eec25d314f28696174c7ab25a569466b97bee56257a316907815bda4de13cbe5"
       }
     },
     {
