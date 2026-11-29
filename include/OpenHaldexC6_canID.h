@@ -492,17 +492,19 @@
 // assumed (OEM code: spec_ppc_volvo_spc_bmw.md, Volvo part). A different unit and
 // ID set from our P3 generation 43 (29-bit, reply 0x1020000A).
 // Lock request: 0x041 bytes 6-7, signed 16-bit, high byte first, with byte 5 bit 2 = update bit (V11.00.13).
-// It is a torque CEILING on the unit's own demand (0 = none), proportional below ~3222. No checksum / counter.
+// It is a torque CEILING on the unit's own demand (0 / 1 = system state 3 = clutch OPEN - lockpath_ppc_spc #6),
+// proportional up to 3221 (3222 releases it). No checksum / counter.
 #define VOLVO_SPC_REQUEST_ID    0x041 // clutch torque ceiling: bytes 6-7 (OEM code COM signal 12, update bit b5.2) [KM -: no 0x041 in volvo_v60_2015_pt / v40_2017_pt][REA audit_ppc_spc_bmw #35/#40]
-// The other frames the unit receives (CanIf table). Meanings not decoded yet:
-// sent as all-zero starting values (switch with VOLVO_SPC_SEND_PLACEHOLDERS).
-// [KM -] for all of them except 0x235 (below). [REA audit_ppc_spc_bmw placeholders: 39 of the unit's 40 plain
-// RX signals have COM update bits - all-zero frames leave them clear, so NOTHING in these frames is taken and
-// their deadline monitors are never reloaded; per-signal update bits are listed in scripts/audit_ppc_spc_bmw/out/v_com_all.txt]
-#define VOLVO_SPC_04A_ID      0x04A // receive frame, content unknown
-#define VOLVO_SPC_050_ID      0x050 // receive frame, content unknown
-#define VOLVO_SPC_056_ID      0x056 // receive frame, content unknown
-#define VOLVO_SPC_066_ID      0x066 // receive frame, content unknown
+// The other frames the unit receives (CanIf table). 2026-11-27: 0x04A / 0x050 / 0x056 / 0x066 / 0x200 / 0x235 carry
+// the lock path and are always sent with real content (lockfix_ppc_spc_frames §4); the rest go out as all-zero
+// placeholders (switch with VOLVO_SPC_SEND_PLACEHOLDERS).
+// [REA audit_ppc_spc_bmw / lockpath_ppc_spc: most RX signals have COM update bits - an all-zero frame leaves them clear,
+// so it is not taken (init values stay). Exceptions with NO update bit, taken as received: 0x235 (all 8 bytes),
+// 0x587 (all 8 - b0 3..7 = factory test mode) and 0x57E b0:b1. Per-signal bits: scripts/audit_ppc_spc_bmw/out/v_com_all.txt]
+#define VOLVO_SPC_04A_ID      0x04A // pedal: b0.7 update, (b0&0x7F)<<8|b1 >> 7 (lockfix_ppc_spc_frames §4)
+#define VOLVO_SPC_050_ID      0x050 // torque: b4.7 update, b6:b7 s16 (port 41)
+#define VOLVO_SPC_056_ID      0x056 // usage mode b1[3:0] (13 = driving = actuator enable), group update b4.0
+#define VOLVO_SPC_066_ID      0x066 // engine speed (b3&0x7F)<<8|b4, group update b6.3 - capacity only above ~802 rpm
 #define VOLVO_SPC_071_ID      0x071 // receive frame, content unknown
 #define VOLVO_SPC_076_ID      0x076 // receive frame, content unknown
 #define VOLVO_SPC_081_ID      0x081 // receive frame, content unknown
@@ -513,15 +515,15 @@
 #define VOLVO_SPC_161_ID      0x161 // receive frame, content unknown
 #define VOLVO_SPC_165_ID      0x165 // receive frame, content unknown
 #define VOLVO_SPC_171_ID      0x171 // receive frame, content unknown
-#define VOLVO_SPC_200_ID      0x200 // receive frame, content unknown
+#define VOLVO_SPC_200_ID      0x200 // drive torque b0:b1 s16 (port 45) = the unit's own standstill demand x 0.5, group update b6.4
 #define VOLVO_SPC_211_ID      0x211 // receive frame, content unknown
 #define VOLVO_SPC_231_ID      0x231 // receive frame, content unknown
-#define VOLVO_SPC_235_ID      0x235 // receive frame, content unknown [KM V60 2015 wheelspeed0: WhlSpdRF b4-5 / WhlSpdLF b6-7, 0.01 km/h, -327.68 offset - ID match only, not proven the same signal on this unit's car]
+#define VOLVO_SPC_235_ID      0x235 // car configuration: page b0, config b1 - page 1 must be b1 = 0x04 (other values are stored in EEPROM as "not configured"); no update bit
 #define VOLVO_SPC_281_ID      0x281 // receive frame, content unknown
 #define VOLVO_SPC_285_ID      0x285 // receive frame, content unknown
 #define VOLVO_SPC_57E_ID      0x57E // receive frame, content unknown
 #define VOLVO_SPC_57F_ID      0x57F // receive frame, content unknown
-#define VOLVO_SPC_587_ID      0x587 // receive frame, content unknown
+#define VOLVO_SPC_587_ID      0x587 // no update bit: b0 = 3..7 = factory test mode - keep zero
 #define VOLVO_SPC_DIAG_REQ    0x738 // V11.00.13 UDS physical request (0x7FF = functional) [REA dtc_check_volvo: CanIf RX PDU 1 -> CanTp]
 #define VOLVO_SPC_DIAG_RESP   0x638 // V11.00.13 UDS response [REA dtc_check_volvo: CanIf TX PDU 2]
 #define VOLVO_SPC_NM_ID       0x501 // network management keep-awake (the unit listens to 0x500-0x53F; its own is 0x51E) [KM -][REA #4/#8/#48: 0x500-0x53F accepted (CanIf range + masked MB); CanNm byte layout not read]

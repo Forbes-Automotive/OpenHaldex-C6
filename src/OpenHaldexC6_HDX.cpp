@@ -144,12 +144,15 @@ static void hdxDecodeGen2(const twai_message_t &m)
   if (m.identifier == HALDEX_ID && m.data_length_code >= 2)
   {
     receivedHaldexEngagementRaw = m.data[1];
+    gen2UnitType = (m.data_length_code >= 8) ? 1 : 2; // 7H0 sends DLC 8, 1K0 DLC 4 [REA audit_gen2_7h0 #4/F6; 1K0 554A log]
     int gen2Engagement = 0;                                 // worked out in int so it can't wrap below 0
     if (receivedHaldexEngagementRaw > 0x80)
     {
-      // V11.00.13 (audit_gen2_7h0): byte 1 = measured clutch pressure - 3.8 bar in the lock request's units; the 40 bar
-      // sensor tops it at ~0xD7 (7H0) / ~0xEC (1K0). Same 0x80..0xEA = 0..100 % range as gen2LockRequestByte().
-      gen2Engagement = ((int)receivedHaldexEngagementRaw - 0x80) * 100 / GEN2_FEEDBACK_FULL;
+      // byte 1 = measured clutch pressure - 3.8 bar in the lock request's units; at full valve the 40 bar sensor reads
+      // 0xD5-0xD7 (7H0) / 0xE9-0xEC (1K0). 2026-11-27: full scale per unit = the value full lock really reads, so it
+      // shows 100 % (the 7H0 read ~82 %) [REA lockfix_readback_fullscale B].
+      const int fullScale = (gen2UnitType == 1) ? GEN2_FEEDBACK_FULL_7H0 : GEN2_FEEDBACK_FULL;
+      gen2Engagement = ((int)receivedHaldexEngagementRaw - 0x80) * 100 / fullScale;
     }
     if (gen2Engagement > 100)
     {
@@ -204,7 +207,7 @@ static void hdxDecodeGen4(const twai_message_t &m)
     // [REA audit_gen4_0br #22: FUN_031580(F1B08): 0x7F if Bremse_4 = 0x7F and
     // target 0, 0x80 if target 0, else clamp(0x80 + F1B08/112, 0x81..0xFE);
     // F1B08 = COMMANDED target min(request, F1AFE), not a measurement (#25)]
-    // Read-back range = lock request range (both modes): 0x81..0xFD -> 0..100 %, 0xFE = 100 %.
+    // Read-back = % of the present capacity, like the lock request (both modes): 0xFD -> 44 % cold / 54 % at 90 C, 0xFE = 100 %.
     receivedHaldexEngagementRaw = m.data[1];
     int engagementPercent = 0; // worked out in int so it can't wrap round
     if (receivedHaldexEngagementRaw >= 0xFE)
@@ -213,7 +216,9 @@ static void hdxDecodeGen4(const twai_message_t &m)
     }
     else if (receivedHaldexEngagementRaw > 0x80)
     {
-      engagementPercent = ((int)receivedHaldexEngagementRaw - 0x80) * 100 / GEN4_FEEDBACK_FULL; // 0x81..0xFD -> 0..100 %
+      // 2026-11-27: b1 echoes the commanded torque, (b1 - 0x80) x 112 units - shown as % of the present capacity, the
+      // same scale as gen4LockRequestByte(), rounded (0xFD = 14000 = 44 % cold). Before, 0xFD read 100 %.
+      engagementPercent = (int)(((uint32_t)(receivedHaldexEngagementRaw - 0x80) * 11200 + gen4CapacityUnits() / 2) / gen4CapacityUnits());
     }
     if (engagementPercent > 100)
     {
@@ -317,7 +322,8 @@ static void hdxDecodeGen50(const twai_message_t &m)
   //            the "no request" pattern Max in {FA,FE,FF} with Min in {FE,FF,00}
   //            (+ ALR_Sta unchanged 5 cycles, PDU-status test) and is not updated
   //            outside the supply-voltage window. Our frames always give 1.]
-  //   b2       actual clutch torque, 0-250 = 0-100 % (0.4 %/step, the same
+  //   b2       the unit's LIMITED clutch-torque COMMAND (not a sensor - lockpath_gen5_0cq §9):
+  //            round(CDBC / 128) = min(our request, capacity cap, enable limit); 0-250 = 0-100 % (0.4 %/step, the same
   //            scale as our ESP_14 lock request); 0xFE until the first value after
   //            power-up (was shown as 101 %, spec D13) [KM ALR_Ist_Proz 0.4 %,
   //            253 Fehler+zu, 254 Init, 255 Fehler] [REA audit A23: min(round(
@@ -333,11 +339,40 @@ static void hdxDecodeGen50(const twai_message_t &m)
   // (OEM code: its TX table, spec §8.8).
   if (m.identifier == HALDEX_ID_GEN5)
   {
-    receivedHaldexEngagementRaw = m.data[2]; // [KM Allrad_03.ALR_Ist_Proz 0.4 %] [REA audit A23: actual torque 0xCDBC/128, <= 250]
+    receivedHaldexEngagementRaw = m.data[2]; // [KM Allrad_03.ALR_Ist_Proz 0.4 %] [REA lockpath_gen5_0cq §9: limited command CDBC/128, <= 250 - MEASURED 250 at full lock (bench)]
+    // 2026-11-27 (lockfix_gen5_0cq_speeds §7, Adam: full lock must read 100 %): byte 2 = min(our request, the capacity
+    // cap), and the cap falls as the unit's clutch-temperature model warms (250 up to ~28 C, 238 at 60 C, 223 at 100 C,
+    // 177 at >= 200 C - MODELLED; with the full pressure still applied). The model is not broadcast, but at our 100 %
+    // (V = 250 >= any cap) the steady byte 2 IS the present cap - held as the full scale (170..250, steady for 10
+    // frames) until 100 % is asked again; 250 (MEASURED cold) until then.
+    static uint8_t gen50LiveFull = GEN50_FEEDBACK_FULL;
+    static uint8_t gen50FullCandidate = 0;
+    static uint8_t gen50FullSteady = 0;
+    const uint8_t b2 = m.data[2];
+    if (lockRequestPercent() >= 100 && b2 >= 170 && b2 <= GEN50_FEEDBACK_FULL)
+    {
+      if (gen50FullSteady > 0 && (b2 + 2 < gen50FullCandidate || b2 > gen50FullCandidate + 2))
+      {
+        gen50FullSteady = 0; // still moving
+      }
+      if (gen50FullSteady == 0)
+      {
+        gen50FullCandidate = b2;
+      }
+      if (++gen50FullSteady >= 10)
+      {
+        gen50LiveFull = b2;
+        gen50FullSteady = 10;
+      }
+    }
+    else
+    {
+      gen50FullSteady = 0;
+    }
     int engagementPercent = 0; // worked out in int so it can't wrap round
     if (receivedHaldexEngagementRaw <= GEN50_FEEDBACK_FULL)
     {
-      engagementPercent = (int)receivedHaldexEngagementRaw * 100 / GEN50_FEEDBACK_FULL; // 0..250 -> 0..100 %
+      engagementPercent = ((int)receivedHaldexEngagementRaw * 100 + gen50LiveFull / 2) / gen50LiveFull; // 0..cap -> 0..100 %
     }
     // 251 and up (0xFE = no value yet after power-up) = not available -> 0 %
     if (engagementPercent > 100)
@@ -487,7 +522,7 @@ static void hdxDecodeGen51(const twai_message_t &m)
     // lamp) and b0.6 (speed limit) are never set by the 0AY - always 0 -
     // so they stay false; b0.7 is always 0 too.
     receivedReportClutch1 = (receivedHaldexState & (1 << 0));  // [KM Allrad_1.Fehler_Allrad_Kupplung] [REA audit_gen5_0ay #41: system state 0xCB9E in {2,3,4}; "clutch-system fault" INF]
-    receivedTempProtection = (receivedHaldexState & (1 << 1)); // [KM Ubertemperaturschutz__Allrad_1_] [REA #42: 0xCF1F = r9 > 0xCD38 (hyst 0xCD3A); "over-temperature" INF, r9 not traced]
+    receivedTempProtection = (receivedHaldexState & (1 << 1)); // [KM Ubertemperaturschutz__Allrad_1_] [REA #42: 0xCF1F = r9 > 0xCD38 (hyst 0xCD3A); r9 = 0xCE66 = the measured control-unit temperature in C, > 105 (106 above the speed selector), hysteresis 101 - lockpath_gen5_0ay §10 #3]
     receivedReportClutch2 = (receivedHaldexState & (1 << 2));  // [KM Fehlerstatus_Kupplungssteifigke] [REA #43: 0x7AB0 != 0; meaning INF]
     receivedCouplingOpen = (receivedHaldexState & (1 << 3));   // [KM Kupplung_komplett_offen] [REA #44: forced open 0xCD5A, OR valid Bremse_4 with request 0 and target 0 (0x7F and 0x80), OR 0x7AAA/7AB0/7ABC with target 0, OR 0xCF24 = 0] - status
     receivedLimpMode = (receivedHaldexState & (1 << 4));       // [KM Notlauf] [REA #45: 0xCD08 != 0 OR Motor_5 0x480 not received in its time-out]
@@ -657,7 +692,7 @@ static void hdxDecodeFordKuga(const twai_message_t &m)
   //                     +2 once the pressure-ready latch F1048 is set, full scale 2438 (-40 C) / 2294 (8 C) /
   //                     1958 (120 C), 0x0FF = pressure-sensor / monitor-2 fault marker; 9V4N F13EE>>3 = request echo]
   //   bytes 4-7        8V41 hard-codes 0F FF 0F FF, 9V4N never writes them: not data [KM -] [REA #7/#60]
-  // V11.00.11: same unit as the 0x211 torque ceiling we send (C), so % = feedback / KUGA_REQUEST_FULL.
+  // % = feedback / KUGA_FEEDBACK_FULL = the reading at our 100 % (2026-11-27: 1813, modelled - lockfix_ford_kuga_lever §9).
   // REA caveats (display only): 0x0FF fault marker -> V11.00.13 shows 0 % + clutch fault (below); the +2 latch offset
   // reads 0 %; on 9V4N the % is the request, not a measurement.
   if (m.identifier == FORD_KUGA_HALDEX_ID && !m.extd && m.data_length_code >= 4)
@@ -701,6 +736,37 @@ static void hdxDecodeFordKuga(const twai_message_t &m)
   }
 }
 
+// 2026-11-27 (lockfix_readback_fullscale §4, Adam: full lock must read 100 %): the LR feedback is the COMMANDED torque,
+// capped by F1548 = min(24000, the torque max pressure gives), which falls with the unit's clutch-temperature model
+// (T 1500 up to ~40 C, 1354 at 90 C, 1269 at >= 120 C; 900 with the car's 0x160 b1.4 cap). None of it is broadcast,
+// but at our 100 % we send T 1500 >= any cap, so the steady feedback there IS the present cap. It is held as the full
+// scale (status 0, 900..1500, steady for 10 frames) until the next time 100 % is asked; LR_FEEDBACK_FULL until then.
+static uint16_t lrLiveFullScale = LR_FEEDBACK_FULL;
+static uint16_t lrFullCandidate = 0;
+static uint8_t lrFullSteady = 0;
+
+static void lrTrackFullScale(uint16_t fb, uint8_t status)
+{
+  if (lockRequestPercent() < 100 || absBrakingForHaldex() || status != 0 || fb < 900 || fb > LR_FEEDBACK_FULL)
+  {
+    lrFullSteady = 0;
+    return;
+  }
+  if (lrFullSteady > 0 && (fb + 8 < lrFullCandidate || fb > lrFullCandidate + 8))
+  {
+    lrFullSteady = 0; // still ramping (the output limit F2608 rises over several cycles)
+  }
+  if (lrFullSteady == 0)
+  {
+    lrFullCandidate = fb;
+  }
+  if (++lrFullSteady >= 10)
+  {
+    lrLiveFullScale = fb;
+    lrFullSteady = 10;
+  }
+}
+
 static void hdxDecodeLandRover(const twai_message_t &m)
 {
   // Land Rover Gen4 (V11.00.13, binary trace only - untested). FL2 sends 0x310, Evoque 0x301: same layout bit
@@ -717,14 +783,15 @@ static void hdxDecodeLandRover(const twai_message_t &m)
   //                    monitor 3 = 0xFF, 6 ABS full lock [KM -] [REA #45 sig 0x48; Evoque E4: 5 also needs monitor
   //                    3 != 0xE8 on the temperature branch, 1 also needs FUN_02b3ca() == 2 - same codes]
   //   b6[4:0]:b7       F2612 >> 4 = COMMANDED clutch torque (not measured) [KM -] [REA #44 sig 0x46]
-  // % = feedback / LR_FEEDBACK_FULL - the same scale as the lock request T (standalone and OEM identical).
+  // % = feedback / the present cap (lrLiveFullScale, LR_FEEDBACK_FULL until 100 % has been asked once).
   if ((m.identifier == LR_FL2_HALDEX_ID || m.identifier == LR_EVQ_HALDEX_ID) &&
       !m.extd && m.data_length_code >= 8)
   {
     lrFeedbackLayout = (m.identifier == LR_FL2_HALDEX_ID) ? LR_LAYOUT_FL2 : LR_LAYOUT_EVQ; // chassis-decode layout only
     const uint16_t fb = (uint16_t)(((m.data[6] & 0x1F) << 8) | m.data[7]); // b6[4:0]:b7 [KM -] [REA #44]
     receivedHaldexEngagementRaw = (uint8_t)((fb >> 3) > 255 ? 255 : (fb >> 3)); // 13-bit field shown as 8 bits (1500 -> 187)
-    uint32_t pct = (uint32_t)fb * 100 / LR_FEEDBACK_FULL;
+    lrTrackFullScale(fb, (uint8_t)((m.data[6] >> 5) & 0x07));
+    uint32_t pct = ((uint32_t)fb * 100 + lrLiveFullScale / 2) / lrLiveFullScale;
     receivedHaldexEngagement = (uint8_t)(pct > 100 ? 100 : pct);
     receivedHaldexState = m.data[6]; // byte 6 = status bits 5-7 (shown as binary on the dashboard)
     hdxFbCapture(m);
@@ -746,6 +813,12 @@ static void hdxDecodeLandRover(const twai_message_t &m)
     else if (status == 1)
     {
       receivedCouplingOpen = true; // opened / ramped down for the ABS / DSC (or our Follow ABS)
+    }
+    else if (status == 2)
+    {
+      // not ready: base-demand enable off - rpm below ~401 (engine off), the 0x378 / 0x143 inhibit, the first
+      // 70 cycles after power-up, or the operating state not normal [REA lockpath_landrover §9 #5: 0x2D182-0x2D2E6]
+      receivedCouplingOpen = true;
     }
     if ((m.data[4] & 0x03) == 0)
     {

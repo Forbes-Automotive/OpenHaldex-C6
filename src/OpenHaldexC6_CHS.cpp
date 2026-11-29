@@ -1113,6 +1113,38 @@ static void chsDecodeChassis(const twai_message_t &m)
 //   PQ Gen1/2/4/0AY: Kombi_1  (0x320) byte 1 bit 1  - KO1_Handbremse  (no CRC)
 //   MQB Gen5:        ESP_05   (0x106) byte 3 bit 2  - ESP_Fahrer_bremst (CRC at byte 0 via ID_SEQ_106)
 //   MQB Gen5:        Kombi_01 (0x30B) byte 2 bit 7  - KBI_Handbremse   (no CRC)
+// 2026-11-27 (lockpath_landrover #2, Adam: units may be learned with ignition only, engine off): in OEM mode the
+// Land Rover gets the CAR's rpm frame (blocks 3 / 4 off), and with the engine off that is rpm 0 - below the
+// unit's ~401 rpm base-demand enable, so no lock in any mode, Learn included. While lock is asked for (Learn
+// included) and the car's rpm is below LR_RPM_RUNNING, the rpm field of the car's frame is raised to it; the
+// rest of the frame (torque, quality bits) is the car's. The pump then runs with the engine off, as it does on
+// every generation whose rpm frame is ours (Gen1 / Gen2 / Gen4 / 0CQ / 0AY).
+static void applyOemRpmSubstitute(twai_message_t &m)
+{
+  if (haldexGeneration != GEN_LANDROVER_GEN4 || m.data_length_code < 8 || lockRequestPercent() == 0)
+  {
+    return;
+  }
+  if (m.identifier == LR_FL2_ENGINE_ID)
+  {
+    const uint16_t rpm = (uint16_t)(((m.data[6] & 0x1F) << 8) | m.data[7]); // b6[4:0]:b7 [REA audit_landrover #21]
+    if (rpm < LR_RPM_RUNNING)
+    {
+      m.data[6] = (uint8_t)((m.data[6] & 0xE0) | ((LR_RPM_RUNNING >> 8) & 0x1F)); // quality b6 bits 5-6 kept
+      m.data[7] = (uint8_t)(LR_RPM_RUNNING & 0xFF);
+    }
+  }
+  else if (m.identifier == LR_EVQ_ENGINE_ID)
+  {
+    const uint16_t rpm = (uint16_t)(((m.data[4] & 0x1F) << 8) | m.data[5]); // b4[4:0]:b5 [REA audit_landrover E5]
+    if (rpm < LR_RPM_RUNNING)
+    {
+      m.data[4] = (uint8_t)((m.data[4] & 0xE0) | ((LR_RPM_RUNNING >> 8) & 0x1F));
+      m.data[5] = (uint8_t)(LR_RPM_RUNNING & 0xFF);
+    }
+  }
+}
+
 static void applyBrakeHandbrakeCANOverride(twai_message_t &m)
 {
   // What the Haldex should see: the car's bit OR our input pin
@@ -1592,6 +1624,7 @@ void parseCANChs(void *arg)
         if (!isStandalone)
         {
           applyBrakeHandbrakeCANOverride(rxMessageChs);
+          applyOemRpmSubstitute(rxMessageChs); // Land Rover: engine off, lock asked -> running rpm
         }
         txMessageHdx = rxMessageChs;
         canTransmit(twaiBus1, &txMessageHdx);
@@ -1620,7 +1653,7 @@ void parseCANChs(void *arg)
       }
       else
       {
-        if (stockEffective() && !haldexLearnActive)
+        if (stockEffective() && !haldexLearnActive && !longLearnActive)
         {
           // Stock: mirror the engagement for telemetry only. Editing in Stock used
           // to send the engagement back as the request - a feedback loop that
@@ -1637,7 +1670,7 @@ void parseCANChs(void *arg)
         }
         // V11.00.13 (Adam): Stock changes NOTHING - not even the Follow Brake / Handbrake bits.
         // The override only runs for the generations without blocks outside Stock.
-        if (!(stockEffective() && !haldexLearnActive))
+        if (!(stockEffective() && !haldexLearnActive && !longLearnActive))
         {
           applyBrakeHandbrakeCANOverride(rxMessageChs);
         }

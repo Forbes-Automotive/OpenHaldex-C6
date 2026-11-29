@@ -111,6 +111,26 @@ static void migrateSettingsToV11()
   DEBUG("EEPROM - upgraded saved settings to V11.00.0!");
 }
 
+// Generations whose lock request (what a given lock % sends) changed in the 2026-11-27 lock-path fixes: a learn
+// table recorded before maps the OLD request, so the "lp1127" one-off clears it.
+static bool lockRequestChangedGeneration(uint8_t generation)
+{
+  switch (generation)
+  {
+  case 52: // VAQ: linear ESP_14 Quer request (was the (target + 20) / 2 curve)
+  case 50: // 0CQ: ESP_19 speeds 0 km/h (were lock-scaled, which heated its temperature model and lowered byte 2)
+  case 4:  // Gen4: lock % of the clutch capacity (was 0..14000 for 1-99 %)
+  case 2:  // Gen2: per-unit 7H0 / 1K0 scale
+  case 3:  // Volvo P2 facelift: torque-field table (was the concave 0xBC scale)
+  case 21: // Volvo P2 pre-facelift: rpm is a gate now (the lock % was in the rpm field)
+  case 45: // Ford Kuga: engine torque is the lever (7000 Nm at any % before)
+  case 53: // Volvo SPC: lock-path frames filled in, 100 % = 0x0C95
+    return true;
+  default:
+    return false;
+  }
+}
+
 void readEEP() // function to read stored preferences into runtime variables
 {              // start readEEP
 #if detailedDebugEEP
@@ -437,6 +457,32 @@ void readEEP() // function to read stored preferences into runtime variables
         DEBUG("EEPROM - V11.00.4 fix: old learn table cleared, run Learn again");
       }
       pref.putBool("v1104Gx", true); // done - don't run again
+    }
+
+    // 2026-11-27 one-off (lock-path audit, documents/haldex-binaries/leaf_trace/lockpath_<unit>.md). Default changes
+    // that are not "required" blocks, so frameEditKeepRequired() can't bring them to a saved mask:
+    //  - Gen4 OEM: Bremse_3 (4) OFF - our equal wheel speeds hid real slip from the 0BR's plate heat model and its
+    //    300 C cut-out (lockpath_gen4_0br #1). A safety item, so it is applied to saved masks once.
+    //  - 0CQ / VAQ OEM: ESP_19 (0) OFF - same reason as Gen4 Bremse_3 (the car's real slip feeds the 0CQ's clutch-
+    //    temperature model, lockfix_gen5_0cq_speeds).
+    //  - Gen1 both modes: Kombi_1 (6) ON - our b1.1 = Follow Handbrake; without it the 02D's own wire / the car's
+    //    Kombi_1 opened the clutch on a handbrake pull at our fake 12.8 km/h (lockpath_gen1_02d F3).
+    // A learn table on a generation whose lock request changed in this release is cleared (it maps the old request).
+    // Runs once, then "lp1127" is saved so it never runs again.
+    if (!pref.getBool("lp1127", false))
+    {
+      frameEditMask[FE_GEN_4] = frameEditMask[FE_GEN_4] & ~(1ULL << 4);   // Gen4 OEM Bremse_3 = the car's
+      frameEditMask[FE_GEN_50] = frameEditMask[FE_GEN_50] & ~(1ULL << 0); // 0CQ / VAQ OEM ESP_19 = the car's (real slip for its clutch-temperature model)
+      frameEditMask[FE_GEN_1] = frameEditMask[FE_GEN_1] | (1ULL << 6);    // Gen1 OEM Kombi_1 ours
+      frameEditMaskSA[FE_GEN_1] = frameEditMaskSA[FE_GEN_1] | (1ULL << 6); // Gen1 standalone Kombi_1 ours
+      frameEditMasksChanged = true;
+      if (lockRequestChangedGeneration(haldexGeneration) && haldexLearnTableValid)
+      {
+        haldexLearnTableValid = false;                  // learned against the old lock request - run Learn again
+        pref.putBool("learnOK", haldexLearnTableValid); // save the cleared state
+        DEBUG("EEPROM - 2026-11-27 lock-path fix: old learn table cleared, run Learn again");
+      }
+      pref.putBool("lp1127", true); // done - don't run again
     }
 
     if (frameEditMasksChanged)

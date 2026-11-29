@@ -244,6 +244,8 @@ static uint8_t execute(const OhxCommand &c)
       return OHX_R_NO_HALDEX;
     if (haldexLearnActive || longLearnActive)
       return OHX_R_BUSY;
+    if (learnNotPossibleReason())
+      return OHX_R_UNSUPPORTED; // OEM mode on a standalone-only generation (as /api/learn/start)
     startHaldexLearn();
     return OHX_R_OK;
   case OHX_C_LEARN_CANCEL:

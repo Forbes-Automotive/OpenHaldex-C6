@@ -727,6 +727,60 @@ uint8_t vagLockRequestByte(uint8_t fullSteps, uint8_t fullLockByte)
   return (uint8_t)(0x80 + step);
 }
 
+// ===== Gen4 0BR lock request on the clutch's capacity (2026-11-27) =====
+// lockfix_readback_fullscale.md §6 (MODELLED from the 0BR code): Bremse_4 b0 0x80..0xFD asks for (b - 0x80) x 112 =
+// at most 14000 units; 0xFE asks for the whole present capacity F1B00 = min(32000, FUN_040386(5664, oil C)) =
+// 32000 up to 40 C, 25822 at 90 C, 22280 at 120 C. Nothing else (no other byte, frame or state - only the never-run
+// 0x6C8 test frame) can ask for torque between 14000 and the capacity. Before this, 1-99 % spread over 0..13888,
+// so "99 %" was only 43-54 % of what 100 % gave and "50 %" ~22-27 % of the clutch (lockpath_gen4_0br #2). Now
+// lock % = that fraction of the present capacity, as on the other units: exact up to 44 % (cold) / 54 % (90 C), the
+// top step 0xFD from there to 99 %, 0xFE at 100 %. The oil temperature is the unit's own 0x2C0 b4 - 60.
+static const int8_t GEN4_CAP_OIL_C[] = {40, 50, 60, 80, 90, 100, 120};
+static const uint16_t GEN4_CAP_UNITS[] = {32000, 30662, 29694, 27450, 25822, 24216, 22280}; // [REA ev_fullscale.txt C]
+
+uint16_t gen4CapacityUnits()
+{
+  const int16_t oilC = receivedHaldexTempC;
+  if (oilC == -128 || oilC <= GEN4_CAP_OIL_C[0])
+  {
+    return GEN4_CAP_UNITS[0]; // cold, or no temperature yet: the cold capacity
+  }
+  const uint8_t n = sizeof(GEN4_CAP_OIL_C) / sizeof(GEN4_CAP_OIL_C[0]);
+  for (uint8_t i = 1; i < n; i++)
+  {
+    if (oilC <= GEN4_CAP_OIL_C[i])
+    {
+      const int32_t x0 = GEN4_CAP_OIL_C[i - 1], x1 = GEN4_CAP_OIL_C[i];
+      const int32_t y0 = GEN4_CAP_UNITS[i - 1], y1 = GEN4_CAP_UNITS[i];
+      return (uint16_t)(y0 + (y1 - y0) * (oilC - x0) / (x1 - x0)); // straight line between the modelled points
+    }
+  }
+  return GEN4_CAP_UNITS[n - 1]; // >= 120 C
+}
+
+uint8_t gen4LockRequestByte()
+{
+  const uint8_t lockPercent = lockRequestPercent();
+  if (lockPercent == 0)
+  {
+    return 0x7F; // valid zero request: clutch open
+  }
+  if (lockPercent >= 100)
+  {
+    return GEN4_REQUEST_FULL_BYTE; // 0xFE = the whole present capacity
+  }
+  uint32_t steps = ((uint32_t)lockPercent * gen4CapacityUnits() + 5600) / 11200; // p % x capacity / 112 per step, rounded
+  if (steps < 1)
+  {
+    steps = 1;
+  }
+  if (steps > GEN4_REQUEST_FULL)
+  {
+    steps = GEN4_REQUEST_FULL; // 0xFD = 14000, the most a proportional request can ask for
+  }
+  return (uint8_t)(0x80 + steps);
+}
+
 // ===== Brake / handbrake / ABS for the Haldex (V11.00.0) =====
 // "Follow Brake" and "Follow Handbrake" (Output Options) decide whether the
 // Haldex gets to see the brake pedal and the handbrake. In OEM mode the car's
@@ -775,10 +829,12 @@ bool handbrakeForHaldex()
 // True when "Follow ABS" is on and the ABS module says it is braking. Every
 // Haldex opens its clutch for this on its own, but our lock request outranks
 // the unit's own ABS handling (OEM code, Gen4 0BR + 0AY: a valid Bremse_4 byte
-// puts the unit in "follow the request" state 3, above its own ABS / brake +
-// handbrake states 4 / 2; only its own states 5 / 6 (fault reaction) outrank
-// it, and the result is still capped by its limits - on the 0BR by the
-// Motor_1-rpm-gated F1AFE [REA audit_gen4_0br #26/#28, audit_gen5_0ay #15]),
+// puts the unit in "follow the request" state 3, above its own states 2 (brake
+// light + ABS braking) and 4 (handbrake latch); only its own states 5 / 6 (fault
+// reaction) outrank it, and the result is still capped by its limits - on the 0BR
+// by the Motor_1-rpm-gated F1AFE [REA lockpath_gen4_0br #9, audit_gen5_0ay #15];
+// on the 0CQ a present ESP_14 likewise makes it ignore ESP_21 ABS / Kombi_01 /
+// ESP_05 (lockpath_gen5_0cq F5), so our release is the ONLY one there),
 // so we do the release ourselves. Follow ABS is on by default; turning
 // it off lets our lock overrule the ABS (and standalone sends "not braking").
 bool absBrakingForHaldex()
@@ -855,49 +911,32 @@ uint8_t getLockTargetAdjustedValue(uint8_t value, bool invert)
 
 void fillEsp19WheelSpeeds(uint8_t data[8])
 {
-  // Wheel speed MUST keep changing or the Haldex slowly disengages - a
-  // static value fades over time and eventually stops. This is the original,
-  // proven keep-alive dither (all 4 corners share the same small swing).
-  //
-  // A lockTarget-proportional front/rear delta (simulating real slip, like
-  // the Gen42/Ford wheel-speed code does) was tried here and made things
-  // worse on real hardware - reported lock still faded from 100% and then
-  // collapsed to 0%, rather than holding. Likely reading to the Haldex as
-  // excessive/implausible sustained slip and triggering a separate
-  // protection cutoff. Reverted; do not reintroduce without confirming on
-  // the car first.
+  // 2026-11-27 (lockfix_gen5_0cq_speeds.md, Adam's bench: "changing wheel speeds affected the ramp rate"): with our
+  // exact ESP_14 request the 0CQ's target and Allrad_03 byte 2 have NO wheel-speed term. The speeds feed its 5-node
+  // clutch-temperature model (FUN_c16b7e): front axle minus rear axle speed is taken as clutch slip and multiplied by
+  // the torque it commands, and the rear shaft speed adds two smaller heat terms. A warm model lowers the capacity
+  // cap (byte 2 below 250), asks for more pressure per Nm and moves pre-fill / pump inputs - that was the "ramp".
+  // The old default scaled the speeds with the lock and ran the fronts 0xBA (1.4 km/h) faster than the rears, i.e.
+  // full slip at full torque: modelled byte 2 237 after 10 s, 199 after 60 s, 177 (71 %) after 5 min.
+  // The old notes "a static speed fades lock" (no reader compares one speed with the next - nothing in the code) and
+  // "a lock-proportional delta made lock fade and collapse" (= this heating) are explained by the same model. The
+  // slip monitor CFAE is driven by ESP_02 lateral acceleration, not by these speeds.
+  // Default now (wsBaseRaw == 0): all four wheels 0 km/h, equal, no dither -> no heat from ESP_19; modelled byte 2
+  // holds 250 at 100 % for 20 min. If a unit ever logs a wheel-speed fault with zeros, set WSBASE 0x85 (1 km/h, all
+  // equal) in the serial lab. In OEM mode the car's own ESP_19 passes (block 0 off by default since this change), so
+  // the unit's protection still sees real slip while driving.
   if (wsBaseRaw == 0)
   {
-    // Legacy behaviour: all four corners driven from the free-running counters,
-    // scaled by the lock (0 km/h at 0 %, ~20-30 km/h at 100 %) - the bench-proven
-    // wheel-speed method. V11.00.0 (Adam): kept ON alongside the ESP_14 lock request in
-    // every non-Stock mode. The OEM code (spec_gen5_0cq D6) shows the 0CQ's own
-    // strategy reads these, so the unit never sees real slip while forced; Stock
-    // passes the car's real speeds, and the ABS / handbrake gates drop the lock
-    // (and so these speeds) to 0. This is the DEFAULT for gen 50 / 52 (spec D6
-    // "lock-independent speeds" was deliberately not applied - audit_gen5_0cq F5).
-    // The scaling goes through getLockTargetAdjustedValue(), i.e. the old VAG
-    // (target + 20) / 2 curve or the learn table - not the linear ESP_14 lock request.
-    const uint8_t hlLo = getLockTargetAdjustedValue(ESP_19_counter2, false);        // rear wheel speed low byte
-    const uint8_t hlHi = getLockTargetAdjustedValue(ESP_19_counter, false);         // all corners high byte
-    const uint8_t vlLo = getLockTargetAdjustedValue(ESP_19_counter2 + 0xBA, false); // front wheel speed low byte
-
-    data[0] = hlLo; // [KM ESP_19.ESP_HL_Radgeschw_02 low, 0.0075 km/h] [REA audit F5 / diag G15: sig118 (RL), read; strategy + 0x2BF0 + clutch-load inputs]
-    data[1] = hlHi; // [KM ESP_HL_Radgeschw_02 high] [REA: as b0]
-    data[2] = hlLo; // [KM ESP_HR_Radgeschw_02 low] [REA diag G15: sig119 (RR), read]
-    data[3] = hlHi; // [KM ESP_HR_Radgeschw_02 high] [REA: as b2]
-    data[4] = vlLo; // [KM ESP_VL_Radgeschw_02 low] [REA diag G15: sig116 (FL), read]
-    data[5] = hlHi; // [KM ESP_VL_Radgeschw_02 high] [REA: as b4]
-    data[6] = vlLo; // [KM ESP_VR_Radgeschw_02 low] [REA diag G15: sig117 (FR), read]
-    data[7] = hlHi; // [KM ESP_VR_Radgeschw_02 high] [REA: as b6]
+    for (uint8_t i = 0; i < 8; i++)
+    {
+      data[i] = 0x00; // [KM ESP_19.ESP_xx_Radgeschw_02, 0.0075 km/h] [REA lockfix_gen5_0cq_speeds §4: 0 km/h, no slip, no heat]
+    }
     if (wsLeftRightDeltaRaw != 0)
     {
-      // VAQ lock request: split the front axle left vs right around the legacy value.
-      const int32_t base = (int32_t)((uint16_t)hlHi << 8 | vlLo);
-      int32_t vl = base + wsLeftRightDeltaRaw / 2;
-      int32_t vr = base - wsLeftRightDeltaRaw / 2;
-      if (vl < 0) vl = 0; if (vl > 0xFFFF) vl = 0xFFFF;
-      if (vr < 0) vr = 0; if (vr > 0xFFFF) vr = 0xFFFF;
+      // VAQ bench option: front axle split left vs right around 0 (no evidence it reaches the VAQ request - §6)
+      const int32_t half = wsLeftRightDeltaRaw / 2;
+      const uint16_t vl = (uint16_t)(half > 0 ? (half > 0xFFFF ? 0xFFFF : half) : 0);
+      const uint16_t vr = (uint16_t)(half < 0 ? (-half > 0xFFFF ? 0xFFFF : -half) : 0);
       data[4] = (uint8_t)(vl & 0xFF); data[5] = (uint8_t)(vl >> 8);
       data[6] = (uint8_t)(vr & 0xFF); data[7] = (uint8_t)(vr >> 8);
     }
@@ -1048,6 +1087,33 @@ uint8_t gen5Esp14LockRequestByte()
     lockRequestValue = GEN50_REQUEST_FULL; // top of the valid range (0xFA)
   }
   return (uint8_t)lockRequestValue;
+}
+
+// Why a Learn can't command lock right now (nullptr = it can). 2026-11-27: Learn must work in any mode (Stock / FWD /
+// 50:50 ...) and with ignition only - ownFramesActive() lets the frames run, the required blocks
+// (frameEditKeepRequired) keep the lock path ours, and the OEM builders that pass the car's rpm substitute a running
+// rpm while Learn runs (Kuga, Land Rover). The generations whose OEM mode edits nothing can only learn in standalone.
+const char *learnNotPossibleReason()
+{
+  if (isStandalone)
+  {
+    return nullptr;
+  }
+  if (disableController)
+  {
+    return "The controller is disabled - enable it first";
+  }
+  if (haldexGeneration == GEN_VOLVO_P2_GEN2 || haldexGeneration == GEN_VOLVO_P2_GEN3 ||
+      haldexGeneration == GEN_VOLVO_SPC_GEN5)
+  {
+    return "This generation is standalone only - OEM mode passes the car's frames untouched";
+  }
+  const int gi = frameEditGenIdx(haldexGeneration);
+  if (gi >= 0 && (frameEditMask[gi] & frameEditLockDriven[gi]) == 0)
+  {
+    return "OEM mode edits none of this generation's lock frames (Frame Edits) - use Standalone";
+  }
+  return nullptr;
 }
 
 void startHaldexLearn()
@@ -1361,8 +1427,11 @@ uint8_t gen2LockRequestByte()
   {
     return GEN2_REQUEST_FULL_BYTE; // top request: full valve on both 7H0 and 1K0
   }
-  const uint16_t step = ((uint16_t)lockPercent * GEN2_REQUEST_FULL + 50) / 100; // 1 % -> 1 .. 99 % -> 105
-  return (uint8_t)(0x80 + step); // 0x81 .. 0xE9
+  // 2026-11-27: per unit - the 7H0 is at full valve from 0xD6 (85 steps), the 1K0 above 105 steps. The unit is told
+  // apart by its 0x2C0 length (7H0 DLC 8, 1K0 DLC 4 - also measured on a 1K0 554A log); 1K0 scale until one arrives.
+  const uint16_t fullSteps = (gen2UnitType == 1) ? GEN2_REQUEST_FULL_7H0 : GEN2_REQUEST_FULL;
+  const uint16_t step = ((uint16_t)lockPercent * fullSteps + 50) / 100; // 1 % -> 1 .. 99 % -> 84 (7H0) / 104 (1K0)
+  return (uint8_t)(0x80 + step); // 0x81 .. 0xD4 (7H0) / 0xE8 (1K0)
 }
 
 // ===== Gen1 (02D900554B) lock request (V11.00.0) =====
@@ -1502,13 +1571,15 @@ bool ownFramesActive()
   {
     return false; // controller disabled = hard passthrough
   }
+  if (haldexLearnActive || longLearnActive)
+  {
+    // Learn and Long Learn run whatever the mode (Stock / FWD / 50:50 / Expert ...). 2026-11-27: checked before
+    // the quiet-bus test, so a Learn started in OEM mode keeps its frames going even if the car's bus drops out.
+    return true;
+  }
   if (!hasCANChassis)
   {
     return false; // the car's bus is quiet (parked): send nothing, so the Haldex can sleep
-  }
-  if (haldexLearnActive || longLearnActive)
-  {
-    return true; // Learn and Long Learn run whatever the mode
   }
   return !stockEffective();
 }
