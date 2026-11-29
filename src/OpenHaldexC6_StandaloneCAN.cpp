@@ -188,6 +188,17 @@ static bool volvoP1NetworkHeartbeat = false; // 0x1BE0493C page 01 bytes 6-7: 02
 // Synthesises the minimum PQ messages the haldex needs while no donor chassis bus is
 // present. All frames go out on the haldex bus (twaiBus1).
 
+// The 02D keeps the LAST Bremse_4 byte 0 it received until power-off (lockpath_gen1_02d.md F1:
+// E062 is only written by the RX copy and init; 0x1308c reads it with no presence test). So when
+// our ceiling stops (Stock, controller disabled, Bremse_4 block off, generation changed, chassis
+// bus quiet) a car with no 0x2A0 of its own would keep our last ceiling - after FWD that is 0x7F =
+// clutch held open in "Stock". Gen1_releaseCeiling() sends 3 x 0x2A0 with byte 0 = 0x00 (0x00..0x7E =
+// "no ceiling") 20 ms apart, then stays quiet. A car's own 0x2A0 overrides it. V11.00.13 had this;
+// the first 11.00.14 build removed it as "not needed" - the 2026-11-27 lock-path audit shows it is.
+static bool gen1CeilingOnBus = false; // our Bremse_4 ceiling has been sent since the last release
+static uint8_t gen1ReleaseLeft = 0;    // release frames still to send
+static uint32_t gen1ReleaseLastMs = 0;
+
 
 // Gen4 Standalone Frames (0BR / 0BS / 2K, PQ frame set).
 // V11.00.0: rebuilt from the OEM code (documents/haldex-binaries/leaf_trace/
@@ -650,16 +661,48 @@ static void volvoGen4PutWheel(uint8_t *data, uint8_t wheel, uint8_t qualifier, u
   data[wheel * 2 + 1] = (uint8_t)(speed & 0xFF);                         // b1/b3/b5/b7 [KM -]: speed bits 7-0, 1/64 km/h [bench + vtl/volvo-ddd; no OEM code for the scale]
 }
 
-// The lock request: lock % -> ESP torque ceiling C (0x211 b2[3:0]:b3). 0 = open; 1..100 % = 13..1281 (V11.00.13:
-// the unit's top parked demand, audit_ford_kuga #92; C < KUGA_REQUEST_OPEN = no demand). In OEM the car's own ESP ceiling is never
-// exceeded - its traction / stability limit stays in charge.
+// The lock law, 2026-11-27 (lockfix_ford_kuga_lever.md §5, MODELLED - checked against the bench numbers it can be:
+// 522 at 0 Nm, 3592-4512 at 20-32 Nm, full at 47 Nm, 12608 at 7000 Nm). Parked, the 8V41 drives the valve with the
+// HIGHER of a closed-loop command (from min(demand, our ceiling C)) and an open-loop square-root map of the demand
+// that C never limits - so with a fixed 7000 Nm every lock % from 1 to 100 gave the same ~12608 (lockpath FI-1).
+// The engine torque (0x205 w0 = w3) is therefore the lever: T(%) = the smallest torque whose modelled feed-forward
+// reaches 535 + (13089 - 535) x % / 100, and C(%) = demand / 8 + 1 so the pressure loop asks for the same demand
+// (no preload floor at low %). Two torque bands are skipped on purpose - 101..339 and 623..1249 Nm: the unit's demand
+// FALLS there (an overflow in its acceleration estimate). Never interpolate between entries. 0 % = 0x211 field 1 (§6).
+static const uint16_t KUGA_TORQUE_NM[101] = {
+    0, 4, 4, 4, 6, 6, 6, 8, 8, 8,
+    8, 10, 10, 10, 12, 12, 12, 12, 14, 14,
+    16, 16, 18, 18, 19, 20, 22, 23, 24, 26,
+    27, 29, 31, 33, 35, 37, 38, 40, 42, 44,
+    46, 48, 50, 52, 54, 57, 60, 62, 65, 68,
+    70, 73, 76, 79, 81, 84, 88, 93, 97, 340,
+    349, 359, 368, 378, 391, 405, 419, 432, 445, 459,
+    473, 486, 500, 513, 527, 540, 554, 568, 581, 594,
+    608, 622, 1269, 1296, 1323, 1350, 1377, 1404, 1431, 1459,
+    1485, 1514, 1552, 1590, 1629, 1667, 1705, 1744, 1782, 1820,
+    7000};
+static const uint16_t KUGA_CEILING_C[101] = {
+    0, 22, 22, 22, 31, 31, 31, 41, 41, 41,
+    41, 50, 50, 50, 59, 59, 59, 59, 68, 68,
+    78, 78, 92, 92, 97, 101, 111, 116, 121, 131,
+    136, 146, 156, 166, 176, 186, 190, 200, 210, 220,
+    229, 239, 249, 259, 268, 283, 297, 307, 321, 336,
+    345, 359, 374, 388, 397, 411, 423, 440, 450, 463,
+    475, 488, 501, 514, 532, 551, 570, 587, 605, 624,
+    643, 661, 680, 697, 716, 734, 753, 772, 789, 807,
+    826, 845, 863, 881, 899, 918, 936, 954, 973, 992,
+    1009, 1029, 1055, 1081, 1107, 1133, 1159, 1185, 1211, 1237,
+    1262};
+
+// lock % -> ESP torque ceiling C (0x211 b2[3:0]:b3). In OEM the car's own ESP ceiling is never exceeded - its
+// traction / stability limit stays in charge.
 static uint16_t kugaCeilingForPercent(uint8_t lockPercent)
 {
   if (lockPercent > 100)
   {
     lockPercent = 100;
   }
-  uint16_t c = (uint16_t)((uint32_t)lockPercent * KUGA_REQUEST_FULL / 100);
+  uint16_t c = KUGA_CEILING_C[lockPercent];
   if (!isStandalone && kugaCarTorqueCeiling != 0xFFFF && kugaCarTorqueCeiling < c)
   {
     c = kugaCarTorqueCeiling;
@@ -899,6 +942,35 @@ static void standaloneTx(twai_message_t &f)
   twai_transmit_v2(twaiBus1, &f, 0);
 }
 
+void Gen1_releaseCeiling(bool ceilingStillOurs)
+{
+  if (ceilingStillOurs)
+  {
+    gen1ReleaseLeft = 0;
+    return;
+  }
+  if (gen1CeilingOnBus)
+  {
+    gen1CeilingOnBus = false;
+    gen1ReleaseLeft = 3;
+    gen1ReleaseLastMs = millis() - 20;
+  }
+  if (gen1ReleaseLeft == 0 || (uint32_t)(millis() - gen1ReleaseLastMs) < 20)
+  {
+    return;
+  }
+  twai_message_t f = {};
+  f.identifier = BRAKES4_ID; // PQ Bremse_4 0x2A0, DLC 3
+  f.extd = 0;
+  f.data_length_code = 3;
+  f.data[0] = 0x00; // [KM Bremse_4.ABS_Vorgabewert_mitte_Kupplungs] [REA lockpath_gen1_02d §9/F1: b0 < 0x7F = no ceiling]
+  f.data[1] = 0x00; // [KM Bremse_4.ABS_Vorgabewert_hinten_Kupplung] [REA spec_gen1_02d §3: not read]
+  f.data[2] = 0x00; // [KM Bremse_4.Einheit_Kupplungssteifigkeit b2.0] [REA spec_gen1_02d §3: not read]
+  twai_transmit_v2(twaiBus1, &f, 0); // direct: the Bremse_4 block may be off, and Stock sends nothing else
+  gen1ReleaseLastMs = millis();
+  gen1ReleaseLeft--;
+}
+
 void Gen1_frames10()
 {
   // not used in Gen1
@@ -924,7 +996,7 @@ void Gen1_frames20()
   // toggled, which ours never does.)
   const bool gen1RpmLow = !gen1CeilingRequestActive() && gen1DemandValue(0xFE) == 0;
   frame.data[2] = 0x21;                     // same in both cases [KM Motor_1.Motordrehzahl low, 0.25 rpm] [REA audit_gen1_02d #21: rpm E1BC = b2-3, >= 0xFF00 -> 8000]
-  frame.data[3] = gen1RpmLow ? 0x00 : 0x4E; // 0x4E21 = 4992 rpm (lock wanted) / 0x0021 (FWD, block off) [KM Motor_1.Motordrehzahl high] [REA audit_gen1_02d #52/F2/F3: pump on > raw 0x640, off <= 0x320; rpm term E1FE + ratio E188; latch set 0x13008]
+  frame.data[3] = gen1RpmLow ? 0x00 : 0x4E; // 0x4E21 = 4992 rpm (lock wanted) / 0x0021 (FWD, block off) [KM Motor_1.Motordrehzahl high] [REA audit_gen1_02d #52/F2/F3: pump on > raw 0x640 (400 rpm), off on the 2nd low-rpm cycle (lockpath_gen1_02d F8); rpm term E1FE + ratio E188; latch set 0x13008]
   frame.data[4] = 0x00;                     // (spec D10, was mislabelled "pedal") [KM Motor_1.inneres_Motor_Moment_ohne_exter 0.39 % MDI] [REA audit_gen1_02d #23: not read]
   frame.data[5] = gen1DemandValue(0xFE);  // the demand [KM Motor_1.Fahrpedalwert_oder_Drosselklapp 0.4 %] [REA audit_gen1_02d #22/F5: used only once "pedal learned" (<= 30 % for 30 cycles) - harmless]
   appliedTorque = gen1LossTorqueByte(0x00); // mechanisches_Motor_Verlustmoment: the 02D subtracts it from byte 1 (0x00 = max demand)
@@ -959,6 +1031,10 @@ void Gen1_frames20()
   frame.data[0] = gen1LockRequestByte(); // 0x7F = open, 0x81..0xC9 = partial (0xA5 ~ 50 %), 0xFD = full [KM Bremse_4.ABS_Vorgabewert_mitte_Kupplungs 3 Nm/min -381] [REA audit_gen1_02d #57/#68: ceiling (b0-0x80) x 192 on E258, 0x7F = 0 at once, sticky #12]
   frame.data[1] = 0x00;              // [KM Bremse_4.ABS_Vorgabewert_hinten_Kupplung 0.7874 %] [REA spec_gen1_02d §3: not read]
   frame.data[2] = 0x00;              // [KM Bremse_4.Einheit_Kupplungssteifigkeit b2.0, rest Frei] [REA spec_gen1_02d §3: not read]
+  if (gen1CeilingRequestActive())
+  {
+    gen1CeilingOnBus = true; // the 02D now holds our ceiling until it sees another 0x2A0 (see Gen1_releaseCeiling)
+  }
   standaloneTx(frame);
 
   // PQ Motor_3 (0x380, DLC 8) - secondary engine ECU broadcast (vw_pq.dbc: Motor_3).
@@ -998,7 +1074,8 @@ void Gen1_frames20()
   standaloneTx(frame);
 
   // PQ Bremse_3 (0x4A0, DLC 8) - per-wheel speeds (vw_pq.dbc: Bremse_3, word >> 1 = 0.01 km/h).
-  // Without this frame the 02D's request is 0 (OEM code §2.1).
+  // Without this frame the 02D's request falls to <= 11 % (stock EEPROM byte 0x28 = 0: the no-wheel fallback;
+  // 0 only on units whose EEPROM byte 0x28 != 0) - lockpath_gen1_02d F6.
   // 0x0A00 = 12.8 km/h on every wheel; the fronts get up to 1.27 km/h of fake slip from the demand byte.
   // Keep it at 12.8 km/h - car test 2026-11-27: 1.28 km/h capped the lock at ~86 %. The 02D divides its
   // request by E216, which includes E19A = table 0x6062(speed): 0x100 at 0 km/h, 0x80 at 20-100 km/h
@@ -1007,7 +1084,7 @@ void Gen1_frames20()
   // (0x12ED0) - same as the car.
   frame.identifier = BRAKES3_ID;
   frame.data_length_code = 8;
-  frame.data[0] = gen1DemandValue(0xFE); // front-left low [KM Bremse_3.Radgeschw__VL bits1-15 0.01 km/h, b0.0 Frei] [REA audit_gen1_02d #32/#33/F6: (word>>1); fronts - rears = slip E1BE; fake slip not needed, slows rise ~4x]
+  frame.data[0] = gen1DemandValue(0xFE); // front-left low [KM Bremse_3.Radgeschw__VL bits1-15 0.01 km/h, b0.0 Frei] [REA audit_gen1_02d #32/#33/F6: (word>>1); fronts - rears = slip E1BE; the fake slip is a SECOND path to full lock - slip controller E25C 14222 > 0x3700, keeps full lock down to ~1700 rpm, ramp 301/cycle vs 1280 (lockpath_gen1_02d F7) - keep it]
   frame.data[1] = 0x0A;                    // [KM Bremse_3.Radgeschw__VL high] [REA audit_gen1_02d #13: wheel valid while word>>1 < 0x7F80; speed -> E19A T6062, keep 12.8 km/h]
   frame.data[2] = gen1DemandValue(0xFE); // front-right low [KM Bremse_3.Radgeschw__VR bits17-31 0.01 km/h] [REA audit_gen1_02d #33: front avg]
   frame.data[3] = 0x0A;                    // [KM Bremse_3.Radgeschw__VR high] [REA audit_gen1_02d #13: valid < 0x7F80]
@@ -1083,7 +1160,7 @@ void Gen2_frames10()
   frame.data[0] = 0x00; // all off [KM Bremse_1.BR1_ASR_Anf b0.0 .. BR1_ABS_Brems b0.2 .. BR1_ESP_Ongr b0.4 .. BR1_EBV_Ongr b0.7] [REA audit_gen2_7h0 #24: b0.2 + b0.4 read (ABS/ESP votes)]
   if (absBrakingForHaldex())
   {
-    frame.data[0] = frame.data[0] | (1 << 2); // bit2 BR1_ABS_Brems: car's ABS is braking - the unit opens the clutch
+    frame.data[0] = frame.data[0] | (1 << 2); // bit2 BR1_ABS_Brems: car's ABS is braking. The 7H0 only acts on it inside its brake path (E388 in E296, lockpath_gen2_7h0 L6) - the release itself is our lock gate sending 0x7F
   }
   frame.data[1] = 0x40;                   // bit0 ABS lamp now OFF (was 0x41) - V11 TODO (bench): confirm [KM Bremse_1.BR1_Lampe_ABS b1.0, BR1_Lichtschalt b1.3, BR1_StaDruckschw b1.4, BR1_Sta_MAD b1.6, BR1_Diagnose b1.7] [REA audit_gen2_7h0 #24: b1.0/.3/.4/.7 read, b1.6 not]
   frame.data[2] = 0x00;                   // [KM Bremse_1.BR1_BKV_active b2.0 + BR1_Rad_kmh low bits1-7, 0.01 km/h] [REA audit_gen2_7h0 #24: b2.0 read, speed not]
@@ -1128,7 +1205,7 @@ void Gen2_frames10()
   frame.data[4] = 0x00;                  // rear left low [KM Bremse_3.Radgeschw__HL bits33-47 0.01 km/h] [REA audit_gen2_7h0 #45: rear avg]
   frame.data[5] = 0x0A;                  // [KM Bremse_3.Radgeschw__HL high] [REA audit_gen2_7h0 #25: valid < 0x7F80]
   frame.data[6] = 0x00;                  // rear right low [KM Bremse_3.Radgeschw__HR bits49-63 0.01 km/h] [REA audit_gen2_7h0 #45: rear avg]
-  frame.data[7] = 0x0A;                  // [KM Bremse_3.Radgeschw__HR high] [REA audit_gen2_7h0 #25/#46: valid < 0x7F80; no Bremse_3 = request forced to 0]
+  frame.data[7] = 0x0A;                  // [KM Bremse_3.Radgeschw__HR high] [REA audit_gen2_7h0 #25/#46: valid < 0x7F80; no Bremse_3 = request forced to 0 only when the brake sources disagree or a brake fault is stored, else the valve runs open-loop at 100/250 (tiny) - lockpath_gen2_7h0 L7]
   standaloneTx(frame);
 
   // PQ Bremse_4 (0x2A0) - THE LOCK LOCK REQUEST (OEM code: spec_gen2_7h0 §2.3, audit_gen2_7h0).
@@ -1362,7 +1439,7 @@ void Gen4_frames10()
   }
   frame.identifier = BRAKES1_ID;
   frame.data_length_code = 8;
-  frame.data[0] = bremse1Byte0;                     // [KM Bremse_1 b0.0 BR1_ASR_Anf, b0.1 MSR_Anf, b0.2 BR1_ABS_Brems, b0.3 EDS_Ongr, b0.4 ESP_Ongr, b0.5-6 ASR_Ongr, b0.7 EBV] [REA 0BR: b0.0/0.2/0.3/0.4 read; b0.2 = ABS-braking latch -> state 4] (V11: was 0x20)
+  frame.data[0] = bremse1Byte0;                     // [KM Bremse_1 b0.0 BR1_ASR_Anf, b0.1 MSR_Anf, b0.2 BR1_ABS_Brems, b0.3 EDS_Ongr, b0.4 ESP_Ongr, b0.5-6 ASR_Ongr, b0.7 EBV] [REA 0BR: b0.0/0.2/0.3/0.4 read; b0.2 = F13E0 -> state 2 together with the brake light (lockpath_gen4_0br #6)] (V11: was 0x20)
   frame.data[1] = 0x00;                             // [KM b1.0-2 lamps ABS/ASR/BK, b1.3 BR1_Lichtschalt, b1.4 BR1_StaDruckschw, b1.5-7] [REA 0BR: b1.3 + b1.4 read] (V11: was 0x40)
   frame.data[2] = (uint8_t)(speedWord & 0xFF);      // [KM b2.0 BR1_BKV_active, b2.1-7 BR1_Rad_kmh low 0.01 km/h] [REA 0BR: not read]
   frame.data[3] = (uint8_t)(speedWord >> 8);        // [KM BR1_Rad_kmh high] [REA 0BR: not read]
@@ -1393,8 +1470,9 @@ void Gen4_frames10()
   // Bremse_4 byte 0 = the 0BR's direct clutch-torque lock request (OEM code:
   // spec_gen4_0br §2.2 / §2.6):
   //   0 %     -> 0x7F  valid zero request, clutch commanded fully open
-  //   1-99 %  -> 0x80 + % x 1.25 (linear, 112 internal torque units per step,
-  //              1/16 Nm units = 7 Nm per step [REA audit_gen4_0br #41, INF])
+  //   1-99 %  -> 0x80 + % x capacity / 11200 (2026-11-27, gen4LockRequestByte: % of the present clutch capacity,
+  //              exact up to 44 % cold / 54 % at 90 C, then the top step 0xFD = 14000; 112 internal torque units per
+  //              step, 1/16 Nm = 7 Nm per step [REA lockfix_readback_fullscale §6, audit_gen4_0br #41 INF])
   //   100 %   -> 0xFE  "mode 4": request = last cycle's capacity F1B00 (ramped,
   //              target 32000) - always >= 0xFD's fixed 14000, so 0xFE is right
   //              at 100 % in OEM and standalone alike [REA audit_gen4_0br §8, #43]
@@ -1403,7 +1481,7 @@ void Gen4_frames10()
   // [REA audit_gen4_0br #28]; states 5 / 6 (own fault reaction) outrank it (#26).
   // V11: was 0x7F x CF/100 (below 0x7F = ignored) and 0x7F at 100 % outside
   // 50:50 = clutch open (§7 #1 / #2). Learn sweeps this byte too (§7 #3).
-  appliedTorque = vagLockRequestByte(GEN4_REQUEST_FULL, GEN4_REQUEST_FULL_BYTE); // Gen4: 0xFE = full lock
+  appliedTorque = gen4LockRequestByte(); // Gen4: % of the present capacity, 0xFE = full lock
 
   // PQ Bremse_4 (0x2A0, DLC 8) - only byte 0 is read; byte 6 counter and byte
   // 7 checksum are ignored by the 0BR (§7 #20), kept as before.
@@ -1483,7 +1561,7 @@ void Gen4_frames20()
   frame.data_length_code = 8;
   frame.data[0] = 0xDE;        // [KM Motor_2 b0.6-7 mux, b0.0-5 MO2_max_Mo (mux 3) 10 Nm] 0x1E = 300 Nm [REA 0BR: mux 3 -> max torque = b0[5:0] x 40 (F13C0, own-strategy torque scale)]
   frame.data[1] = 0xB8;        // [KM MO2_Kuehlm_T 0.75 -48 degC] 90 degC [REA 0BR: not read]
-  frame.data[2] = motor2Byte2; // [KM b2.0 MO2_BLS, b2.1 MO2_BTS, b2.2-3 Sta_Kuehlm/Klima, b2.4 MO2_Sta_No_Bet, b2.5 TSK, b2.6-7 Sta_GRA] [REA 0BR: b2.0 brake light (state 2), b2.1, b2.4 read]
+  frame.data[2] = motor2Byte2; // [KM b2.0 MO2_BLS, b2.1 MO2_BTS, b2.2-3 Sta_Kuehlm/Klima, b2.4 MO2_Sta_No_Bet, b2.5 TSK, b2.6-7 Sta_GRA] [REA 0BR: b2.0 brake light F13B0 -> states 1 and 2 (lockpath_gen4_0br #7), b2.1, b2.4 read]
   frame.data[3] = 0x00;        // [KM b3.1 TSK_Limiter, b3.2 GRAregelt, b3.3 Sport_Error, b3.4 OffRoad, b3.5-7 RME_Gehalt] [REA 0BR: not copied (RX len 3)]
   frame.data[4] = 0x00;        // [KM MO2_GRA_Soll 1.28 km/h] [REA 0BR: not copied]
   frame.data[5] = 0x50;        // [KM MO2_LL_Solldz 10 rpm] 800 rpm [REA 0BR: not copied]
@@ -1579,7 +1657,7 @@ void Gen4_frames25()
   frame.identifier = mKombi_1;
   frame.data_length_code = 8;
   frame.data[0] = 0x24;        // [KM Kombi_1 b0.0 Fahrertuer, b0.1 Fehlerstatus_Tank, b0.2 Oeldruck, b0.3 Dyn_Oeldruckwarnung, b0.4 Kuehlmittelmangel, b0.5 Heissleuchten_Vorwarnung, b0.6-7] [REA 0BR: not read]
-  frame.data[1] = kombi1Byte1; // [KM b1.0-1 Bremsinfo (KMatrix: b1.1 KO1_Handbremse), b1.2 Ladekontroll, b1.3 Stellgliedtest, b1.7 Tankstop] [REA 0BR: b1.1 handbrake -> state 2 with brake light (cal 0x316C7)] (V11: was always 0)
+  frame.data[1] = kombi1Byte1; // [KM b1.0-1 Bremsinfo (KMatrix: b1.1 KO1_Handbremse), b1.2 Ladekontroll, b1.3 Stellgliedtest, b1.7 Tankstop] [REA 0BR: b1.1 handbrake F13F2 -> handbrake latch F1BE2 -> state 4 (lockpath_gen4_0br #8)] (V11: was always 0)
   frame.data[2] = 0x1D;        // [KM b2.0-6 Tankinhalt 1 l, b2.7 Tankwarnung] 29 l [REA 0BR: not read]
   frame.data[3] = 0xB9;        // [KM b3.0 Signalquelle_Geschwindigkeit, b3.1-7 Geschwindigkeit__Kombi_1_ low 0.01 km/h] [REA 0BR: not read]
   frame.data[4] = 0x07;        // [KM Geschwindigkeit__Kombi_1_ high] ~9.9 km/h [REA 0BR: not read]
@@ -2280,7 +2358,9 @@ void Gen5_0CQ_frames10()
   // GE_MMom_Anf_02 (engine torque request), GE_MMom_Vorhalt_02 (anticipatory torque),
   // GE_Fahrstufe (selected gear), GE_Schalt_Sequenz (shift state), GE_Zielgang.
   // The 0CQ reads only b7 bits 4-7, the target gear (OEM code: spec_gen5_0cq §3):
-  // 1-7 are used as gears; 0 becomes the unit's internal "no gear" code (0xFE).
+  // 0-7 are kept as they are (0 stays 0), 8 -> 0xFF reverse (lockpath_gen5_0cq F6: CFF2;
+  // reverse only switches the capacity table, 32000 either way). In exact ESP_14 mode the
+  // gear does not enter the target.
   // (Motor_14's gear is only used when this frame is missing.)
   // V11 TODO (bench): try a real gear here (e.g. b7 = 0x20 = 2nd) and compare -
   // the spec cannot say what gear 0 does to the strategy (spec §5).
@@ -2295,7 +2375,7 @@ void Gen5_0CQ_frames10()
   frame.data[4] = 0x00;                // [KM GE_Uefkt low, 0.1/bit] [REA spec §3: not read]
   frame.data[5] = 0x00;                // [KM GE_Uefkt high b5[0-1], GE_Fahrstufe b5[2-5], GE_Ursache_Fahrstufe_N b5.6, GE_Schaltablauf b5.7] [REA spec §3: not read]
   frame.data[6] = 0x00;                // [KM GE_Uefkt_unplausibel b6.1, GE_MMom_Status_02 b6[2-4], GE_Status_Kraftschluss b6[5-7]] [REA spec §3: not read]
-  frame.data[7] = 0x00;                // gear 0, see the TODO above [KM GE_MMom_Status b7[0-1], GE_Zielgang b7[4-7]] [REA spec §3: b7[4-7] only - 1-7 gear, 8->0xFF, 0xB/0xC->8/9, else (incl. 0) 0xFE]
+  frame.data[7] = 0x00;                // gear 0, see the TODO above [KM GE_MMom_Status b7[0-1], GE_Zielgang b7[4-7]] [REA lockpath_gen5_0cq F6: b7[4-7] -> CFF2, 0..7 kept (0 = 0), 8 -> 0xFF]
 
   frame.data[0] = calcChecksum(frame.data, ID_SEQ_0AD); // for 0x0AD
 
@@ -2543,7 +2623,9 @@ void Gen5_0CQ_frames20()
   // MQB ESP_05 (0x106, DLC 8) - brake pressure + brake-light/brake-pedal flags.
   // BR_Bremsdruck (master cylinder pressure), BR_Bremslicht (brake-light), BR_Bremspedal (pedal active).
   // The 0CQ reads the brake pressure, bits 16-25 (b2 + b3 bits 0-1), and sets an
-  // internal "braking" flag above a threshold (OEM code: spec_gen5_0cq §3).
+  // internal "braking" flag above a threshold (OEM code: spec_gen5_0cq §3) - used by its
+  // own strategy modes only: while our ESP_14 is present it is IGNORED for the clutch
+  // target (lockpath_gen5_0cq F5), so Follow Brake's release is lockRequestPercent() -> 0.
   frame.identifier = ESP_05;      // ESP_05 0x106
   frame.data_length_code = 8;     // DLC 8
   frame.data[0] = 0x00;           // [KM ESP_05.ESP_05_CRC] [REA audit S6: no CRC check]
@@ -2633,6 +2715,9 @@ void Gen5_0CQ_frames20()
   // ESP_Eingriff (OEM code: spec_gen5_0cq §3; K-matrix lists Allrad_Haldex as a
   // receiver). V11.00.0: ABS_Bremsung carries absBrakingForHaldex() (the car's ABS
   // module braking, from the chassis CAN); the other three stay 0 (no intervention).
+  // While our ESP_14 is present the unit IGNORES these bits for the clutch target
+  // (lockpath_gen5_0cq F5): the Follow ABS release is our lock request going to 0 -
+  // with Follow ABS off there is no ABS release at all.
   frame.identifier = ESP_21;      // ESP_21 0x0fd
   frame.data_length_code = 8;     // DLC 8
   frame.data[0] = 0x00;           // [KM ESP_21.ESP_21_CRC] [REA audit S6: no CRC check]
@@ -2670,6 +2755,8 @@ void Gen5_0CQ_frames25()
   // The 0CQ reads only b2 bit 7 = KBI_Handbremse (OEM code: spec_gen5_0cq §3,
   // and only while ESP_20 b1 bits 4-5 are not 3). V11.00.0: it carries
   // handbrakeForHaldex() ("Follow Handbrake" + wire or the car's CAN); 0 = released.
+  // While our ESP_14 is present the unit ignores it for the clutch target anyway
+  // (lockpath_gen5_0cq F5) - the Follow Handbrake release is our lock request going to 0.
   // NOTE: our ESP_20 below sends b1[4-5] = 3 (the counter runs 0x30..0x3F =
   // BR_Systemart "ESP_mit_integrierter_EPB"), and spec §3 says the 0CQ only uses
   // KBI_Handbremse while ESP_20 b1[4-5] != 3 (and cal 0xC0B6CF = 1) - so with our
@@ -3167,12 +3254,13 @@ void Gen5_0CQ_VAQ_frames10()
 
   // Cross-lock request in plain percent: 0..250 = 0..100 % (0.4 %/bit).
   // OEM code (spec_gen5_0cq §8.8, D20): the VAQ reads b3 bits 3-5, b4 and b5 -
-  // this layout matches. V11 TODO (bench): the bench says the VAQ follows Quer_Min
-  // "1:1 in plain percent", but this still goes through the old 0CQ correction
-  // curve. Try quer = gen5Esp14LockRequestByte() (linear 0..250) on the bench.
-  // The 0.4 %/bit and 250 = 100 % scale is K-matrix + bench only: the VAQ's own
-  // scale lives in the calibration block missing from the dump (audit §4).
-  const uint8_t quer = getLockTargetAdjustedValue(250, false);
+  // this layout matches. 2026-11-27 (lockpath_gen5_0cq.md F1): linear like gen 50 -
+  // the VAQ has the 0CQ's exact-request decoder (FUN_c171da shape) and the bench says
+  // QUER_Ist_Proz follows Quer_Min 1:1. Before this it went through the old
+  // (target + 20) / 2 curve, so 50 % sent 35 %. The 0.4 %/bit, 250 = 100 % scale is
+  // K-matrix + bench only: the VAQ's own scale is in the calibration block missing
+  // from the dump (audit §4).
+  const uint8_t quer = gen5Esp14LockRequestByte();
   frame.data[3] = quer ? 0x20 : 0x00; // 4 / 0 [KM BR_Status_Quer_ESP b3[3-5]: 0 deaktiviert, 3 ESP_bereit, 4 ESP_Anf_Quersperre, 5 AYC] [REA audit §4/F9: FUN_c24ab6; status 0 or 2 -> open branch]
   frame.data[4] = quer;               // [KM BR_Vorg_Quer_Min 0.4 %, 252 schnell_zu, 254 Init, 255 Fehler] [REA audit §4: Min (FUN_c257ee), same 5-branch decode as the 0CQ (FUN_c171da); scale not in dump]
   frame.data[5] = quer;               // Max = Min = exact [KM BR_Vorg_Quer_Max 0.4 %, 252 schnell_offen] [REA audit §4/F9: Max (FUN_c25108); Min = Max -> exact; 0xFC presumably OPEN as on the 0CQ]
@@ -3846,7 +3934,8 @@ void Gen5_0AY_frames10()
 
   // PQ Bremse_4 (0x2A0, DLC 8) - THE LOCK REQUEST (OEM code: spec_gen5_0ay §2).
   // Byte 0: 0x7F = clutch open, 0x80 + n = n x 112 torque request, 0xFD = max.
-  // 0xFE means HOLD on the 0AY and 0x00-0x7E / 0xFF are ignored, so 100 % is
+  // 0xFE = hold (5 ms routine) or capacity 0xCD34 (10 ms copy) on the 0AY - never
+  // used - and 0x00-0x7E / 0xFF are ignored, so 100 % is
   // 0xFD. vagLockRequestByte() sends 0x7F whenever a lock gate is closed - ABS
   // braking, handbrake (Follow Handbrake), speed / throttle settings - which
   // a valid Bremse_4 needs, because it outranks the unit's own clutch-open.
@@ -3877,8 +3966,8 @@ void Gen5_0AY_frames10()
   // (rpm 0 at FWD, torque / pedal 0xFE at 100 %).
   frame.identifier = MOTOR1_ID;
   frame.data_length_code = 8;
-  // (audit_gen5_0ay F3: the 0xCD34 limiter inputs were not traced, so whether
-  // rpm also gates lock on the 0AY, as on the 0BR, is open - 800 rpm is > 401.)
+  // rpm gates lock on the 0AY as on the 0BR: > 2688 internal (~401 rpm) sets the
+  // enable cf20, <= 1344 (~200 rpm) clears it (lockpath_gen5_0ay §5) - 800 rpm is above.
   frame.data[0] = 0x00; // [KM Motor_1 b0.0 Leergasinformation .. b0.3 Kupplungsschalter .. b0.7] [REA 0AY: b0.3 (sig 109) -> 0xCF67 = !bit; other bits not read]
   frame.data[1] = 0x20; // [KM inneres_Motor_Moment 0.39 % MDI] [REA 0AY: with b6 -> torque estimate 0xCE62 (skipped if 0xFF)]
   frame.data[2] = 0x80; // [KM Motordrehzahl low, 16 bit 0.25 rpm] 0x0C80 = 800 rpm [REA 0AY: rpm (sig 111) -> 0xCE60]
@@ -4414,7 +4503,7 @@ void Gen42_frames20()
   // D6 = 4-bit nibble counter 0x00-0x0F (gen42Frame190Counter).
   // D7:D8 = provisional steering angle word (0x8000 = 0°, per guide). [PROVISIONAL_0x190]
   {
-    const uint8_t driveMode = (lockTarget > 0.0f) ? 0x60U : 0x20U;
+    const uint8_t driveMode = (haldexLearnActive ? (haldexLearnCF > 0) : (lockTarget > 0.0f)) ? 0x60U : 0x20U; // Learn sweeps its own request
     frame.identifier = FORD_GEN42_DRIVE_MODE_ID;
     frame.data_length_code = 8;
     frame.data[0] = 0x00;                      // D1 (constant)
@@ -4682,15 +4771,18 @@ void VolvoP2Gen2_frames10()
 
   sendVolvoSaabFrame(VOLVO_P2G2_224024_ID, true, VOLVO_P2G2_224024_DATA);
 
-  // 0x0042401E - carries the lock request. Every byte: [KM -][REA none - no gen-21 dump]
-  data[0] = 0xC4; // static [LOG: bits 7-6 roll (counter) on the 2003 car - we send it frozen]
+  // 0x0042401E - engine rpm (2003 car log: b2[4:0]:b3 = rpm). Every byte: [KM -][REA none - no gen-21 dump]
+  // 2026-11-27 (lockfix_volvo_p2_lever §7, UNVERIFIABLE): this used to carry the lock % in the rpm field = 2-244 rpm at
+  // 1-94 %, under the ready gate of both relatives (S60R DEM ~401 on / ~200 off from its code, P3 ~300 measured) - so
+  // very likely no lock below 95 %. Now rpm is a gate like on gen 3 / 43: 0 at 0 %, a steady 2000 when lock is asked
+  // for. Which field is the gen-21 LEVER is not known without a unit on the bench (§10) - until then lock on gen 21
+  // is expected to be on / off.
+  static uint8_t volvoP2G2Counter = 0;
+  data[0] = (uint8_t)((0xC4 & 0x3F) | (volvoP2G2Counter << 6)); // bits 7-6 = 2-bit rolling counter, as the 2003 car [LOG]; the S60R drops a repeated counter on 0x0042406C (#47) - family risk
+  volvoP2G2Counter = (volvoP2G2Counter + 1) & 0x03;
   data[1] = 0x00; // static [meaning unknown]
-  data[2] = 0x20; // 0x20 normally, 0x21 only at full lock [LOG: b2[4:0] = rpm bits 12-8, so 0x21 = +256 rpm]
-  if (isLockActive && lockTarget >= 95.0f)
-  {
-    data[2] = 0x21;
-  }
-  data[3] = lockByte; // "lock request" [LOG: = rpm bits 7-0 -> we really send 0-244 rpm (500 at >= 95 %), below the ~300 gate seen on gen 43]
+  data[2] = isLockActive ? 0x27 : 0x20; // b2[4:0] = rpm bits 12-8 (bit 5 kept as the log's 0x20) [LOG]
+  data[3] = isLockActive ? 0xD0 : 0x00; // rpm bits 7-0: 0x07D0 = 2000 rpm while lock is asked for, 0 at 0 % [LOG]
   data[4] = 0x45;     // static [meaning unknown]
   data[5] = 0xF4;     // static [meaning unknown]
   data[6] = 0xAE;     // static [meaning unknown]
@@ -4769,18 +4861,39 @@ void VolvoP2Gen2_frames100()
 // 0x01A2402A is also in the DEM's table but never appears in the log, so it is not sent.
 // V11 TODO (bench): if a scan shows a "no communication" fault for it, capture a car.
 
+// Gen 3 lock % -> 10-bit engine torque field of 0x0062401E (b0[1:0]:b1), 2026-11-27 (lockfix_volvo_p2_lever.md §3d,
+// MODELLED from the S60R DEM, table scripts/lockfix_volvo_p2/p03_table.json). In standalone the DEM sits in mode 0
+// (pull-away): its pressure reference D45E = engine torque x the (clamped) max ratio, the only lever our frames have.
+// raw(p) = smallest raw with D45E >= 8643 x p / 100 (the pressure sensor's full scale) - linear within +0.7 % for 1-99 %;
+// 100 % = raw 1023 (D45E 8811); 0 % = raw 512 = 0 Nm. The old 0xBC scale (raw 512 + 0..0xBC) was concave and topped at
+// D45E 5941 = 69 % (read-back ~68 %). Raw 803..914 is a dip in D45E (table T1), so 80 -> 81 % jumps 802 -> 918 on purpose -
+// never interpolate between entries. Bench step 3 of §10 (raw sweep 512 -> 1023) overrules this model.
+static const uint16_t VOLVO_P2G3_TORQUE_RAW[101] = {
+    512, 515, 520, 522, 525, 528, 530, 532, 534, 536,
+    539, 541, 542, 544, 546, 548, 549, 550, 553, 555,
+    557, 559, 562, 564, 566, 568, 571, 573, 575, 577,
+    579, 582, 584, 586, 588, 591, 593, 595, 597, 599,
+    602, 604, 606, 608, 611, 614, 617, 620, 623, 626,
+    629, 632, 635, 638, 642, 645, 649, 652, 656, 659,
+    663, 666, 670, 675, 678, 683, 687, 692, 696, 701,
+    706, 712, 719, 724, 731, 738, 745, 755, 764, 778,
+    802, 918, 923, 929, 934, 939, 944, 949, 954, 959,
+    964, 969, 974, 979, 984, 989, 994, 999, 1004, 1009,
+    1023};
+
 void VolvoP2Gen3_frames10()
 {
   uint8_t data[8];
 
-  // lock request: 0 = no lock, 0xBC = the strongest value seen on the bench (100 %).
-  // lockRequestPercent() already gives 0 while a lock gate holds lock off, and
-  // the learn sweep position while Learn runs. Straight line 0..0xBC (spec section 2).
-  // V11 TODO (bench): the OEM code does not prove 0xBC is exactly full scale.
-  // [REA #31/#32: PARTLY / UNVERIFIABLE - nothing in the code marks a full scale for C030; see above]
+  // lockRequestPercent() already gives 0 while a lock gate holds lock off, and the learn sweep position while Learn runs.
   const uint8_t lockPercent = lockRequestPercent();
-  const uint8_t lockByte = (uint8_t)(((uint16_t)0xBC * lockPercent + 50) / 100); // round to nearest
-  const bool isLockActive = (lockByte > 0);
+  const uint16_t torqueRaw = VOLVO_P2G3_TORQUE_RAW[lockPercent > 100 ? 100 : lockPercent];
+  // 2026-11-27 (lockfix_volvo_p2_lever §4, option A): the "active" bundle (rpm 2000, 2nd torque 500, pedal 500, wheels
+  // 322) goes out at EVERY %, 0 % included - 0 % = torque raw 512 (0 Nm): D45E 63 (= a real car at idle), read-back 0,
+  // the unit stays ready and its pump on, so a 0 -> lock step engages at once. Before, 0 % sent rpm 0: the ready ramp
+  // fell to 0 in 3.1 s, the pump stopped and every re-engage waited for pump prime + 0.66 s of ramp. The 2nd torque
+  // (500) must never exceed the main torque (>= 512 here) or table T2 boosts the target (§3e).
+  const bool isLockActive = true;
 
   // the toggle bit flips once per 10 ms send, like the real car
   volvoP2G3Toggle = !volvoP2G3Toggle;
@@ -4788,8 +4901,9 @@ void VolvoP2Gen3_frames10()
   // 0x10004002 - "lock active" flags in bytes 4-7. The 500k S60 log shows this
   // frame is most likely four 10-bit wheel speeds (2 bits in bytes 0/2/4/6 +
   // bytes 1/3/5/7, all near-equal when driving), so "lock active" = 0x142 on
-  // the last two wheels with the first two at 0 - probably a speed difference
-  // the DEM's slip strategy answers with lock. Kept exactly as bench-proven.
+  // the last two wheels with the first two at 0. REA (lockpath_volvo_c166 F6): with the b0-3 pair at 0 the DEM is in
+  // mode 0 (standstill / pull-away) where lock = engine torque x max ratio - this "slip" only sits in the D3B6 clamp
+  // and does not make lock. Kept as bench-proven.
   // V11 TODO (bench): the log has byte 0 = 0x80, we send 0xC0 (bench capture).
   // [REA #36/#77: four 14-bit wheel speeds, not 10-bit; b0[7:6] carries no signal, so 0xC0 vs 0x80 is harmless]
   data[0] = 0xC0; // static [KM -][REA: b0[7:6] no signal; b0[5:0] = s21 wheel speed bits 13-8 (-> C034, b0-3 pair)]
@@ -4830,8 +4944,8 @@ void VolvoP2Gen3_frames10()
   // (byte 0 = 0x02 most of the time, byte 1 moves a little either side of 0,
   // so byte 1 is probably an engine-torque signal the DEM feeds forward).
   // [REA #27/#30 CONFIRMED: it is - s09 10-bit engine torque b0[1:0]:b1, C030 = 4 x raw - 2048]
-  data[0] = 0x00;     // 0x00 idle, 0x02 lock active [KM -][REA s09 ctl: b0[1:0] = torque bits 9-8; 0x02 = bit 9 -> raw 512 + byte 1; b0[7:2] no signal]
-  data[1] = lockByte; // lock request byte [KM -][REA s09 ctl: torque bits 7-0 - NOT a lock request; idle raw 0 -> C030 -2048, active C030 = 4 x lockByte]
+  data[0] = (uint8_t)((torqueRaw >> 8) & 0x03); // torque bits 9-8 (0x02 / 0x03) [KM -][REA s09 ctl: b0[1:0]; C030 = 4 x raw - 2048; b0[7:2] no signal; getter FUN_01ebd4 has no range check]
+  data[1] = (uint8_t)(torqueRaw & 0xFF);         // torque bits 7-0 [KM -][REA s09 ctl - THE lever in mode 0 (lockfix_volvo_p2_lever §3)]
   data[2] = 0x42;     // static [KM -][REA: no signal]
   data[3] = 0xEE;     // static [KM -][REA: no signal]
   data[4] = 0xE8;     // E8 00 64 00 idle, E9 F4 65 F4 lock active [KM -][REA s06 ctl: b4[1:0]:b5 second torque C016 = 4 x raw - 2048; other bits no signal]
@@ -4840,7 +4954,6 @@ void VolvoP2Gen3_frames10()
   data[7] = 0x00;     // [KM -][REA s01 ctl: idle 0 -> C038 0, active 0x1F4 = 500 -> C038 100]
   if (isLockActive)
   {
-    data[0] = 0x02;
     data[4] = 0xE9;
     data[5] = 0xF4;
     data[6] = 0x65;
@@ -5112,6 +5225,13 @@ void FordKuga_frames10()
   if (!isStandalone)
   {
     rpm = receivedVehicleRpm;
+    if (lockAsked && rpm < KUGA_RPM_RUNNING)
+    {
+      // 2026-11-27 (lockpath_ford_kuga FI-3, Adam: units may be learned with ignition only): the car's rpm 0 with
+      // the engine off keeps the unit's ~401 rpm gate F15FE shut - no lock, Learn included. While lock is asked
+      // for, at least KUGA_RPM_RUNNING (the pump then runs with the engine off, as on the VAG generations).
+      rpm = KUGA_RPM_RUNNING;
+    }
     const float carPedal = receivedPedalValue * 2.0f; // 0.5 %/bit
     pedal = (uint8_t)constrain(carPedal, 0.0f, 250.0f);
     if (lockAsked && pedal < KUGA_PEDAL_ACTIVE)
@@ -5132,9 +5252,10 @@ void FordKuga_frames10()
 
   // block 1 - 0x205 engine torque: w0 (b0[4:0]:b1) and w3 (b6[4:0]:b7) are the ones the unit reads
   // (+ b2 bit 6 brake switch = Follow Brake [REA audit C: effect = mode 2 + preload off - it reduces the
-  // demand, it never opens; "brake switch" is INF from the Focus RS log]). High while lock is asked for, so the 0x211 ceiling is
-  // what sets the demand; idle otherwise. w1 / w2 (min / max available) are not read - kept as the trace.
-  const uint16_t tq = (uint16_t)((lockAsked ? KUGA_DRIVE_TORQUE_NM : KUGA_IDLE_TORQUE_NM) + 512);
+  // demand, it never opens; "brake switch" is INF from the Focus RS log]). 2026-11-27: THE LEVER - T(%) from
+  // KUGA_TORQUE_NM (lockfix_ford_kuga_lever §5); idle 25 Nm at 0 % (the clutch is opened by field 1 then).
+  // w1 / w2 (min / max available) are not read - kept as the trace.
+  const uint16_t tq = (uint16_t)((lockAsked ? KUGA_TORQUE_NM[lockPercent > 100 ? 100 : lockPercent] : KUGA_IDLE_TORQUE_NM) + 512);
   d[0] = (uint8_t)((tq >> 8) & 0x1F); // b0[4:0] w0 bits 12-8 [KM -] [REA #20: 13-bit b0[4:0]:b1 F105E = (raw-512) x 4 (1 Nm/bit +512, INF); > ~620 Nm caps the demand at C 1281 (#92); b0 bit 5 no reader]
   d[1] = (uint8_t)(tq & 0xFF);        // b1 w0 bits 7-0 [KM -] [REA: see b0]
   d[2] = 0x02; // minimum torque word high byte (0x0219 in the trace); bit 6 = brake [KM -] [REA #20: bit 6 -> F1056 (mode 2 + preload off), bit 7 no reader, b2[4:0]:b3 no signal]
@@ -5166,9 +5287,15 @@ void FordKuga_frames10()
   {
     // the car's ESP is releasing the clutch: its frame, untouched
   }
-  else if (absBrakingForHaldex())
+  else if (!lockAsked || absBrakingForHaldex() || brakeForHaldex())
   {
-    d[6] = (uint8_t)((d[6] & ~0x06) | 0x02); // Follow ABS: field 1 (bits 1-2 = 01) = zero torque, clutch open [KM -] [REA #36: mode 4, F156C = 0; 0x260 b1 = 0x40]
+    // field 1 (bits 1-2 = 01) = zero torque, clutch open [KM -] [REA #36: mode 4, F156C = F1586 = 0, valve 0; 0x260 b1 = 0x40;
+    // MEASURED kwp_c1bits: pressure to 0]. 2026-11-27 (lockfix_ford_kuga_lever §6/§7): also at 0 % (zero torque alone still
+    // gives the 522 preload - 0 % was not open, FI-2) and for Follow Brake (parked, the unit's own brake input only acts
+    // with pedal 0). Follow ABS as before; Follow Handbrake already gives 0 % through the lock gate.
+    d[2] = (uint8_t)(d[2] & 0xF0);           // C = 0
+    d[3] = 0x00;
+    d[6] = (uint8_t)((d[6] & ~0x06) | 0x02);
   }
   else
   {
@@ -5335,7 +5462,7 @@ void LandRover_frames20()
     d[6] = 0x00; // [KM -] [REA #19: FL2 wheel speed 1 b6[6:0]; EVQ speed B low byte = 0]
     d[7] = 0x09; // [KM -] [REA E9: EVQ b7 bits 3-4 / 0-1 quality != 0; CONFLICT: FL2 speed 1 low byte -> 9 = ~0.09 km/h, the others 0]
   }
-  if (!carRelease)
+  if (!carRelease && (!car2B5 || lrFeedbackLayout != LR_LAYOUT_FL2)) // FL2: the car's 0x2B5 untouched (#4)
   {
     d[1] = (uint8_t)((d[1] & 0xE3) | (field << 2)); // [KM -] [REA E6: EVQ b1 bits 2-4 = request field (4 = direct torque); FL2 never reads b1 (#40 sig 0x13)]
   }
@@ -5358,14 +5485,22 @@ void LandRover_frames20()
     d[6] = 0x80; // [KM -] [REA E9: EVQ b6 bits 6-7 quality = 2 != 0; FL2 wheel speed 3 b6[6:0] = 0 (bit 7 is outside its 15 bits)]
     d[7] = 0x00; // [KM -] [REA #19: FL2 speed 3 low byte; EVQ: not read]
   }
-  if (!carRelease && (d[0] & 0x07) != 2 && (d[0] & 0x07) != 3)
+  // 2026-11-27 (lockpath_landrover #4): on an FL2 b0 bits 0-1 are the car's wheel-speed 3/4 quality, so the car's
+  // copy is only touched when the unit is not an FL2 (an invalid flag must reach the unit).
+  if (!carRelease && (!car250 || lrFeedbackLayout != LR_LAYOUT_FL2) && (d[0] & 0x07) != 2 && (d[0] & 0x07) != 3)
   {
     d[0] = (uint8_t)((d[0] & 0xF8) | 0x03); // [KM -] [REA E6: EVQ b0 bits 0-2 in {2,3} = field-4 qualifier; FL2 #20: b0 bits 0-1 quality != 0 - both met by 3. OEM: a car value already 2 / 3 is kept]
   }
   lrSend(LR_REQUEST_250_ID, d);
 
-  // Engine rpm: standalone 800 while lock is asked for, 0 otherwise; OEM (block turned on by hand) the car's.
-  const uint16_t rpm = isStandalone ? (lockAsked ? LR_RPM_RUNNING : 0) : receivedVehicleRpm;
+  // Engine rpm: standalone 800 while lock is asked for, 0 otherwise; OEM (block turned on by hand) the car's,
+  // raised to 800 while lock is asked for (2026-11-27: engine off = rpm 0 = below the ~401 rpm enable, no lock,
+  // Learn included). With the blocks off (default) CHS.cpp applyOemRpmSubstitute() does the same on the car's frame.
+  uint16_t rpm = isStandalone ? (lockAsked ? LR_RPM_RUNNING : 0) : receivedVehicleRpm;
+  if (!isStandalone && lockAsked && rpm < LR_RPM_RUNNING)
+  {
+    rpm = LR_RPM_RUNNING;
+  }
 
   // block 3 - 0x12A (FL2): rpm gate + engine torque
   d[0] = 0x00;                              // [KM -] [REA #24: b0 bit 2 -> F1554 = 0 (no mode 1 / 2); b0 bit 3 = update bit, not read]
@@ -5533,21 +5668,34 @@ void LandRover_frames20()
 // No brake / handbrake bit is known in these frames, so none is sent.
 
 // VOLVO_SPC_ZERO_DATA (starting value for the unknown frames): top of this file.
+//
+// 2026-11-27 (lockpath_ppc_spc.md + lockfix_ppc_spc_frames.md §4, MODELLED from the unit's code - never benched):
+// with every frame all-zero the unit gave 0 % at any request, for three reasons: engine speed 0 (0x066), usage mode 0
+// (0x056) and an own demand of 0 for our ceiling to cap. The frames below open every gate: at standstill the unit's
+// own demand is 50 % of the drive torque in 0x200, so 7000 there (and in 0x050) gives an own demand of 21729, above
+// the 20000 capacity - the 0x041 ceiling then sets the lock over the whole 0..100 % range. Bits not listed are 0;
+// no counter or CRC is checked on anything the unit receives.
+static const uint8_t VOLVO_SPC_04A_DATA[8] = {0xE4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}; // pedal: b0.7 update bit, (b0 & 0x7F) << 8 | b1 = 0x6400 -> 200 (>> 7). Must not be 0 - a standstill latch (FUN_0002c572) switches the actuator off once torque is present
+static const uint8_t VOLVO_SPC_050_DATA[8] = {0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x1B, 0x58}; // b4.7 update bit, b6:b7 = 7000 (port 41); equal to 0x200 keeps the cd68 difference term 0
+static const uint8_t VOLVO_SPC_056_DATA[8] = {0x00, 0x0D, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00}; // b4.0 group update bit, b1[3:0] = 13 usage mode "driving" (actuator enable FUN_000214cc). NEVER 0..2 after 13: that shuts the strategy down until power-off
+static const uint8_t VOLVO_SPC_066_DATA[8] = {0x00, 0x00, 0x00, 0x03, 0xE8, 0x00, 0x08, 0x00}; // b6.3 group update bit, (b3 & 0x7F) << 8 | b4 = 1000 rpm (capacity releases above ~802, holds to ~401); b6.0 = 0 keeps FF4 = 0
+static const uint8_t VOLVO_SPC_200_DATA[8] = {0x1B, 0x58, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00}; // b6.4 group update bit, b0:b1 = 7000 drive torque (port 45) -> own demand 21729 at standstill. Keep 6500..12000 (below 6445 the top of the range flattens, above ~12095 an intermediate overflows)
+static const uint8_t VOLVO_SPC_235_DATA[8] = {0x01, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}; // car configuration page 1, config 4 = "OK" - no update bit, taken every frame. Any OTHER b1 on page 1 (0xFF too) is written to EEPROM as "not configured"; never send page 2
 
 void VolvoSpc_frames10()
 {
   uint8_t data[8];
 
   // lock request 0-100 % (0 while a lock gate holds lock off, the sweep position while Learn runs).
-  // V11.00.13 (audit_ppc_spc_bmw #35/#39/#40): the value is a torque CEILING on the unit's own demand,
-  // applied only in its system state 3; 0 = NO ceiling (not "open"), so 0 % sends 1 (a ceiling of ~0).
-  // Proportional only below ~3222 counts (engage = v x 1024 / 0xA4F x 16 < CAL_c5fc 20000, variants 0-2);
-  // above that the unit holds a value from its own torque or drops the ceiling - so 100 % = just under.
+  // The value is a torque CEILING on the unit's own demand: ceiling = floor(v x 1024 / 2639) x 16 (ba34).
+  // 0 (and 1) = system state 3 = clutch OPEN (lockpath_ppc_spc #6 - the old "0 = no ceiling" was wrong while
+  // 0x041 is received); 0 % sends 1, which computes the same. 100 % = 0x0C95 (3221) -> 19984, the highest value
+  // below the ">= full" branch: 0x0C96 (3222) releases the ceiling - never send it.
   const uint8_t lockPercent = lockRequestPercent();
   uint32_t lockRequestValue = ((uint32_t)VOLVO_SPC_REQUEST_FULL * lockPercent + 50) / 100; // round to nearest
   if (lockRequestValue == 0)
   {
-    lockRequestValue = 1; // 0 would release the ceiling = the unit's own demand
+    lockRequestValue = 1; // state 3 = open (0 does the same)
   }
 
   // 0x041 - clutch torque ceiling. REA (v_com_041.txt): one COM signal (12) in this frame, DLC must be 8.
@@ -5561,12 +5709,15 @@ void VolvoSpc_frames10()
   data[7] = (uint8_t)(lockRequestValue & 0xFF);        // signal 12 low byte [KM -][REA #35: b6 << 8 | b7]
   sendVolvoSaabFrame(VOLVO_SPC_REQUEST_ID, false, data);
 
+  // The lock-path frames (lockfix_ppc_spc_frames §4) - always sent, they gate the lock
+  sendVolvoSaabFrame(VOLVO_SPC_04A_ID, false, VOLVO_SPC_04A_DATA); // pedal 200 (not 0)
+  sendVolvoSaabFrame(VOLVO_SPC_050_ID, false, VOLVO_SPC_050_DATA); // torque 7000
+  sendVolvoSaabFrame(VOLVO_SPC_056_ID, false, VOLVO_SPC_056_DATA); // usage mode 13
+  sendVolvoSaabFrame(VOLVO_SPC_066_ID, false, VOLVO_SPC_066_DATA); // 1000 rpm
+
   if (VOLVO_SPC_SEND_PLACEHOLDERS)
   {
-    sendVolvoSaabFrame(VOLVO_SPC_04A_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
-    sendVolvoSaabFrame(VOLVO_SPC_050_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
-    sendVolvoSaabFrame(VOLVO_SPC_056_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
-    sendVolvoSaabFrame(VOLVO_SPC_066_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
+    // zero = update bits clear = not taken (init values). 0x076 must never set b1.1; 0x211 b0:b1 must stay 0
     sendVolvoSaabFrame(VOLVO_SPC_071_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
     sendVolvoSaabFrame(VOLVO_SPC_076_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
     sendVolvoSaabFrame(VOLVO_SPC_081_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
@@ -5576,6 +5727,8 @@ void VolvoSpc_frames10()
 
 void VolvoSpc_frames20()
 {
+  sendVolvoSaabFrame(VOLVO_SPC_200_ID, false, VOLVO_SPC_200_DATA); // drive torque 7000 - the unit's own demand (lock path)
+  sendVolvoSaabFrame(VOLVO_SPC_235_ID, false, VOLVO_SPC_235_DATA); // configuration page 1, config 4 (from boot - checked in the first 1500 cycles)
   if (VOLVO_SPC_SEND_PLACEHOLDERS)
   {
     sendVolvoSaabFrame(VOLVO_SPC_131_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
@@ -5584,10 +5737,8 @@ void VolvoSpc_frames20()
     sendVolvoSaabFrame(VOLVO_SPC_161_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
     sendVolvoSaabFrame(VOLVO_SPC_165_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
     sendVolvoSaabFrame(VOLVO_SPC_171_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
-    sendVolvoSaabFrame(VOLVO_SPC_200_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
     sendVolvoSaabFrame(VOLVO_SPC_211_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
     sendVolvoSaabFrame(VOLVO_SPC_231_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
-    sendVolvoSaabFrame(VOLVO_SPC_235_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown [KM V60 wheelspeed0 b4-5 RF / b6-7 LF (ID match only) - zeros = -327.68 km/h there]
     sendVolvoSaabFrame(VOLVO_SPC_281_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
     sendVolvoSaabFrame(VOLVO_SPC_285_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
   }
@@ -5616,7 +5767,7 @@ void VolvoSpc_frames100()
   {
     sendVolvoSaabFrame(VOLVO_SPC_57E_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
     sendVolvoSaabFrame(VOLVO_SPC_57F_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
-    sendVolvoSaabFrame(VOLVO_SPC_587_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
+    sendVolvoSaabFrame(VOLVO_SPC_587_ID, false, VOLVO_SPC_ZERO_DATA); // MUST stay zero: no update bit, b0 = 3..7 starts a factory (EOL) test mode
   }
 }
 
@@ -6452,6 +6603,8 @@ void standaloneFramesTask(void *arg)
     // standalone, and in normal mode outside Stock (a block ON = our frame, the
     // car's copy is held back in can.cpp). Never in analyzer mode (passive
     // bridge), Stock, or with the controller disabled.
+    // Gen1: hand the 02D's sticky Bremse_4 ceiling back when we stop sending it (lockpath_gen1_02d F1)
+    Gen1_releaseCeiling(ownFramesActive() && haldexGeneration == 1 && gen1CeilingRequestActive());
     if (!ownFramesActive())
     {
       FordKuga_releaseOverride(); // V11.00.11: re-arms the Kuga's one-shot 0x6F1 release for the next start

@@ -1849,13 +1849,13 @@ void setupAPI()
                          sendJSON(request, 200, resp);
                          return;
                      }
-                     if (haldexGeneration == GEN_VOLVO_P1 && !isStandalone)
+                     // V11.00.1 Volvo P1 / 2026-11-27 all generations: a learn in OEM mode on a generation whose
+                     // OEM mode edits none of its lock frames would only measure the car
+                     if (const char *why = learnNotPossibleReason())
                      {
-                         // V11.00.1: OEM mode doesn't edit any P1 frames yet, so a learn would
-                         // only measure the car - it needs Standalone for now
                          JsonDocument resp;
                          resp["ok"]    = false;
-                         resp["error"] = "Volvo P1: Learn needs Standalone for now (OEM mode doesn't edit frames yet)";
+                         resp["error"] = why;
                          sendJSON(request, 200, resp);
                          return;
                      }

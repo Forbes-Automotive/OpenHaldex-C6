@@ -35,6 +35,8 @@ uint8_t getLockTargetAdjustedValue(uint8_t value, bool invert);
 // Direct-lock request units (V11.00.0) - see OpenHaldexC6_Calculations.cpp
 uint8_t lockRequestPercent();               // 0-100 % to ask for now (learn sweep, learn table, lock gates applied)
 uint8_t vagLockRequestByte(uint8_t fullSteps, uint8_t fullLockByte); // Bremse_4 byte 0: 0x7F at 0 %, 0x81..0xFC, fullLockByte at 100 %
+uint8_t gen4LockRequestByte();   // Gen4 0BR Bremse_4 byte 0: lock % of the present capacity (0x81..0xFD), 0xFE at 100 % (2026-11-27)
+uint16_t gen4CapacityUnits();    // Gen4 0BR present capacity F1B00 from its oil temperature (0x2C0 b4), MODELLED
 
 // Brake / handbrake / ABS for the Haldex (V11.00.0)
 bool brakeForHaldex();      // Follow Brake on and the brake pedal is pressed (wire or CAN)
@@ -61,6 +63,7 @@ uint8_t gen2DemandValue(uint8_t fullValue);      // Motor_1 b1/b5, Bremse_3 slip
 bool stockEffective();    // effective mode is Stock (force triggers applied), or Expert sitting in a PT area
 bool expertPtActive();   // V11.00.12: Expert is the mode in use and the live point is in a PT area of the map
 bool ownFramesActive();  // our frames are going to the Haldex right now
+const char *learnNotPossibleReason(); // nullptr = Learn can command lock now (any mode); else why not (OEM on a standalone-only generation)
 void updateLockTarget(); // lockTarget from mode / triggers / gates, with the release rate limit
 
 #define CAR_BLOCK_SLOTS 32 // per-bit frame capture: every generation's blocks fit in bits 0-31

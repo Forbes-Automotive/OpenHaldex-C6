@@ -2,7 +2,7 @@
 #include <OpenHaldexC6_defs.h>
 
 // Current firmware version
-#define FW_VERSION "11.00.14" // also bump data/version.json ("fs")
+#define FW_VERSION "11.00.15" // also bump data/version.json ("fs")
 
 // Hardware (PCB) version shown in System Info. One board so far; when a second
 // one exists, readBoardRev() (OpenHaldexC6_defs.h, not written yet) picks it.
@@ -1058,6 +1058,33 @@ V11.00.14 - (2026-11-22) Code tidy - no behaviour change intended
           Bremse_3 stays 12.8 km/h: the 02D's request falls at lower speeds (table 0x6062 in E216 - 1.28 km/h gave 86 %).
         - Learn table cleared when the generation changes (web / ESP-NOW) - it belongs to the unit it was learned on.
           A config import that sets a CAN-speed generation last keeps the table it just restored (keepLearnTable).
+
+V11.00.15 - (2026-11-29, BETA) Lock-path audit fixes. Every unit's
+        whole lock path traced from its binary (documents/haldex-binaries/leaf_trace/lockpath_<unit>.md + lockfix_*.md):
+        - Frame-edit guard for every generation (frameEditKeepRequired): Gen1 + Motor_2 in OEM; Gen2 Motor_1 / Bremse_1 /
+          Bremse_3 / Bremse_4 / Bremse_5 / LW_1 / Motor_2 both modes; Gen4 Motor_1 + Bremse_4; Kuga + 0x4B0 standalone;
+          Land Rover + rpm frames standalone. Defaults: Gen1 Kombi_1 ours (Follow Handbrake decides); Gen4 OEM Bremse_3 and
+          0CQ OEM ESP_19 = the car's (real slip for the units' clutch-temperature protection) - one-off "lp1127" migration.
+        - Learn works in every mode (Stock / FWD / 50:50 ...), with ignition only: Kuga / Land Rover OEM get >= 800 rpm while
+          lock is asked; Long Learn in Stock; a learn refuses with the reason on standalone-only generations in OEM.
+          Learn tables of the generations whose request changed are cleared once (re-run Learn).
+        - Gen1: 0x2A0 release frames back (the 02D holds our last ceiling - after FWD, Stock stayed open). Comments.
+        - Gen2: 7H0 / 1K0 told apart by the 0x2C0 length - 7H0 lever 85 steps (82-99 % were all full), read-back full
+          scale per unit (a 7H0 at full lock read ~82 %).
+        - Gen4: lock % = % of the present clutch capacity (from its oil temperature): 1-99 % used to reach only 0..14000 of
+          22000-32000; Bremse_4 can't ask between 14000 and capacity, so 44-99 % (cold) send the top step.
+        - 0CQ: ESP_19 speeds 0 km/h, equal (the lock-scaled fake slip heated the unit's temperature model - the "ramp rate"
+          effect, byte 2 down to 71 % after minutes); read-back full scale = the steady byte 2 at 100 % (the present cap).
+        - VAQ: linear ESP_14 request (50 % sent 35 %); read-back full scale 200 = the measured standstill maximum.
+        - Ford Kuga: engine torque is the lever (7000 Nm at every % gave the same valve command); 0 % / Follow Brake =
+          0x211 field 1 (open); read-back full scale 1813 (modelled).
+        - Land Rover: read-back full scale = the steady feedback at 100 % (the present cap); FL2 0x250 / 0x2B5 untouched on
+          the car's copy; status 2 "not ready" shown.
+        - Volvo P2 facelift (3): torque-field table, linear to the sensor's full scale (was concave, ~69 %); 0 % keeps the
+          unit ready (rpm 2000, 0 Nm). Pre-facelift (21): lock % no longer in the rpm field - steady 2000 rpm, lever unknown
+          until a bench.
+        - Volvo SPC (53): rpm / usage mode / configuration / pedal / torque frames filled in (all-zero gave 0 % at any
+          request); 100 % = 0x0C95, read-back full scale 2046. Never benched - follow lockfix_ppc_spc_frames §8.
 */
 
 

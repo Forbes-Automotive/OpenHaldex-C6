@@ -3,6 +3,23 @@
   "latest": "11.00.6",
   "releases": [
     {
+      "version": "11.00.15",
+      "channel": "beta",
+      "date": "2026-11-29",
+      "ota": true,
+      "notes": "Beta. Every generation's lock path re-traced from its binary and fixed: Learn works in any mode with ignition only; full lock reads 100% on every unit; essential frame blocks can't be switched off on any generation; 0CQ wheel speeds no longer heat its temperature model (lock fade / ramp change); VAQ linear request; Gen1 ceiling released when our frames stop; Gen2 7H0/1K0 scale per unit; Gen4 lock % of clutch capacity and real wheel slip in OEM; Ford Kuga proportional lock; Land Rover ignition-only lock; Volvo P2 / SPC frames filled in (bench-check). Learn tables on changed generations are cleared - run Learn again.",
+      "firmware": {
+        "path": "V11.00.15/firmware.bin",
+        "size": 1572320,
+        "sha256": "e73706d7453ed747f8cc6747e431d4546a9451765059e6cdc5b8e97da32c42e8"
+      },
+      "filesystem": {
+        "path": "V11.00.15/littlefs.bin",
+        "size": 458752,
+        "sha256": "bfce4ed7dca34fce558e296e2fab0bc1f6450214b38dc0c7eb3ed9660f0c54c4"
+      }
+    },
+    {
       "version": "11.00.14",
       "channel": "beta",
       "date": "2026-11-22",

@@ -14,6 +14,7 @@ void Gen1_frames25();
 void Gen1_frames100();
 void Gen1_frames200();
 void Gen1_frames1000();
+void Gen1_releaseCeiling(bool ceilingStillOurs); // 3 x 0x2A0 b0 = 0x00 when our Gen1 ceiling stops (the 02D holds the last one - lockpath_gen1_02d F1)
 
 // Gen2 standalone frames
 void Gen2_frames10();

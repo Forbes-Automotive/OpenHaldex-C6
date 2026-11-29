@@ -317,19 +317,22 @@ extern uint8_t haldexGeneration;
 //   FL2: mode 0x20A b6 bits 5-7 = 4 with qualifier 0x20A b2 bits 4-6 in {2,3}; torque T = 0x20A b6[4:0]:b7
 //   EVQ: mode 0x2B5 b1 bits 2-4 = 4 with qualifier 0x250 b0 bits 0-2 in {2,3}; torque T = 0x20A b4[4:0]:b5
 //   -> F157B = 1, F158C = 2, F15A0 = T << 4 (16-bit shift: T bit 12 is lost, so T must stay <= 0x0FFF)
-//   -> mode manager mode 3 (ABS request beats everything but a fault, mode 6) -> FUN_03fc18 field 4 (runs
+//   -> mode manager mode 3 (FL2: the ABS request beats everything but fault mode 6; Evoque: it beats the fault
+//      modes 6 / 7 too - lockpath_landrover #6) -> FUN_03fc18 field 4 (runs
 //      with r12 = 0 AND 1, so in both strategies FUN_040000 / FUN_03f930): F257E = min(F15A0, F1548)
 //   -> output FUN_041e22: commanded torque F2612 = min(F257E, F2608), F2608 = the limit that ramps up to
 //      F1548 while the base demand F25FE is enabled and down to 0 otherwise.
 //   F1548 (= F260A) = min(ramp to cal 0x6532 = 24000 [0x653A = 14400 when F1547 = -1, i.e. 0x160 b1 bit 4 set],
-//      FUN_044fb8(cal 0x62A8 = 5371 pressure) = about 20300..>24000 by temperature / speed tables) - same cals
+//      FUN_044fb8(cal 0x62A8 = 5371 pressure) = the torque max pressure gives: falls with the unit's clutch-
+//      temperature model (T4) and slip (T3) - 24000 only up to ~40 C, 21676 at 90 C, 20316 at >= 120 C
+//      (lockpath_landrover #1, MODELLED)) - same cals
 //      on the Evoque (0x63BE / 0x63C6 / 0x613E). So 100 % = T 1500 (24000 >> 4); above that nothing changes.
 // Gates the strategy needs for F25FE (FUN_0424a6) [REA audit_landrover #22/#53]: rpm F1564 > 2688 internal
 // (> ~401 rpm on 0x12A / EVQ 0x100), F158E = 0 (0x378 b7 bit 3 / EVQ 0x143 b3 bit 7 clear, + 70 cycles),
 // F2606 = 0 and F260C = 0 (the unit's own temperature limits - nothing on CAN), F1570 = 0 (only while the
 // unit's operating state E682 == 1 = normal, set by FUN_01c0a0 when no monitor asks for a fault reaction -
 // jump table 0x26244; i.e. a complete, plausible receive set) [REA: E682 state meaning INF].
-#define LR_RPM_RUNNING 800       // 0x12A / EVQ 0x100 engine rpm (1 rpm/bit, DID F40C) while lock is asked for (standalone; gate > ~401)
+#define LR_RPM_RUNNING 800       // 0x12A / EVQ 0x100 engine rpm (1 rpm/bit, DID F40C) while lock is asked for (standalone; OEM: the floor under the car's rpm since 2026-11-27, so ignition-only lock / Learn work; gate > ~401)
 // Feedback: FL2 0x310 / EVQ 0x301 b6[4:0]:b7 = F2612 >> 4 = the COMMANDED clutch torque (not measured - no
 // pressure is on CAN) in the same unit as T, so lock % = feedback / LR_REQUEST_FULL in both modes
 // [REA audit_landrover #44: F2612 -> F15AE (0x2C6E8) -> >>4 -> sig 0x46].
@@ -344,17 +347,19 @@ extern uint8_t haldexGeneration;
 // = 0x205 engine torque x gear ratio x accel / speed factors, then CAPPED by the ABS / ESP torque
 // ceiling 0x211 b6 field 3 (bits 1-2 = 3) with b2[3:0]:b3 = C (demand <= 8 x C). It turns the demand
 // into a pressure target, runs the pump from target - measured and closes the loop on the valve.
-// Lock request = that ceiling: C = lock % x KUGA_REQUEST_FULL, with engine torque high enough that the
-// ceiling (not the torque) sets the demand - exactly how the car's ESP limits the AWD torque.
-#define KUGA_RPM_RUNNING 800       // 0x201 engine rpm while lock is asked for (standalone; the pump gate is > ~401)
+// 2026-11-27 (lockfix_ford_kuga_lever.md): parked the valve gets the HIGHER of the closed loop (on min(demand, 8 x C))
+// and an open-loop map of the demand that C never limits - so the ceiling alone can't be the lever (with 7000 Nm all of
+// 1-100 % gave the same command). Lock request = engine torque T(%) AND ceiling C(%) from the two tables in
+// StandaloneCAN.cpp (KUGA_TORQUE_NM / KUGA_CEILING_C); 0 % = 0x211 field 1 (zero torque, clutch open).
+#define KUGA_RPM_RUNNING 800       // 0x201 engine rpm while lock is asked for (standalone; OEM: the floor under the car's rpm since 2026-11-27, so ignition-only lock / Learn work; the pump gate is > ~401)
 #define KUGA_IDLE_TORQUE_NM 25     // 0x205 engine torque with no lock asked for (Focus Mk2 idle value in the trace)
-#define KUGA_DRIVE_TORQUE_NM 7000  // 0x205 engine torque while lock is asked for (13-bit field, max 7679 Nm). REA (audit_ford_kuga A / #92):
+#define KUGA_DRIVE_TORQUE_NM 7000  // 0x205 engine torque at 100 % (= KUGA_TORQUE_NM[100]; 13-bit field, max 7679 Nm). 2026-11-27: below 100 % the torque follows the lock (StandaloneCAN KUGA_TORQUE_NM) - the open-loop valve command is a map of it and is NOT limited by the 0x211 ceiling (lockfix_ford_kuga_lever §3.4). Older notes:
                                    // above ~620 Nm the unit's acceleration estimate F1692 overflows and the strategy factor drops to its
                                    // minimum 820, so parked the torque demand tops out at F16E4 = 10251 = C 1281 for ANY torque > ~620 Nm
                                    // (500 Nm -> C 689, 100 Nm -> C 461). 7000 keeps the demand at that top; the ceiling below then sets it.
 #define KUGA_PEDAL_ACTIVE 0x50     // 0x201 b6 (0.5 %/bit) = 40 % while lock is asked for: > 5 enables the strategy pump demand (F156B)
-// Feedback: 0x260 byte 2 bits 0-3 : byte 3 = clutch torque from the MEASURED pressure / 8 (trackF) -
-// the same unit as the ceiling C, so lock % = feedback / KUGA_REQUEST_FULL.
+// Feedback: 0x260 byte 2 bits 0-3 : byte 3 = clutch torque from the MEASURED pressure / 8 (trackF);
+// lock % = feedback / KUGA_FEEDBACK_FULL (the value at our 100 %).
 // [REA audit_ford_kuga #13/#54/#61, FI-3: 8V41 only and not pure: +2 counts once the pressure-ready latch F1048
 //  is set, oil-temperature / slip factors (sensor full scale reads 2438 at -40 C, 2294 at 8 C, 1958 at 120 C),
 //  0x0FF = pressure-sensor / monitor-2 fault marker; 9V4N sends its torque REQUEST (F13EE>>3), not a measurement]
@@ -374,21 +379,24 @@ bool isSupportedGeneration(uint8_t generation);   // can be picked from the web 
 // The why of every number (KMatrix / REA refs) is next to it below; the frame layouts are in canID.h.
 
 // ----- Gen1 02D (1) - Bremse_4 byte 0 = a CEILING on the unit's own request: (b0 - 0x80) x STEP
-#define GEN1_REQUEST_FULL 0x3700     // biggest request the 02D makes in normal driving (OEM code: the E2A0 reset value) [REA audit_gen1_02d #47: E2A0 only 0x3700 or lower; valve 785 of 791]
+#define GEN1_REQUEST_FULL 0x3700     // biggest request the 02D makes in normal driving (OEM code: the E2A0 reset value) [REA audit_gen1_02d #47: E2A0 only 0x3700 or lower; valve command 785 - linear up to 790, above that it jumps to the end stop (lockpath_gen1_02d F8)]
 #define GEN1_REQUEST_STEP 192      // one Bremse_4 byte-0 step = 192 request units (OEM code) [REA audit_gen1_02d #57: 3 x b0 x 64 - 0x6000]
 #define GEN1_REQUEST_FULL_BYTE 0xFD   // 100 %: ceiling 24000, well above 0x3700, so no limit (0xFE/0xFF have no special meaning on the 02D - audit F1 - but avoided as on other PQ units)
 #define GEN1_FEEDBACK_FULL 198 // 0x2C0 b1 at 100 % = 0xC6: MEASURED full lock (bench + car 2026-11-27). V11.00.14 (2026-11-27): back from 201 (0xC9), which
                                // was only modelled (0x80 + 0x3700/192, audit F9/#66, round-trip error 3-9 %) - full lock read 95 % and Learn never reached 100
 
 // ----- Gen2 7H0 / 1K0 (2) - Bremse_4 byte 0, (b0 - 0x80) x 28; one range for both units (the 1K0's)
-#define GEN2_REQUEST_FULL 106          // lock request: step = lock % x 106 / 100 -> 99 % = 0xE9 [KM Bremse_4.ABS_Vorgabewert_mitte_Kupplungs] [REA audit_gen2_7h0 #55 §5: 1K0 full > 0xE9 (106 steps), 7H0 > 0xD5 (85)]
+#define GEN2_REQUEST_FULL 105          // 1K0 (and unit not known yet): step = lock % x 105 / 100 -> 99 % = 0xE8 [KM Bremse_4.ABS_Vorgabewert_mitte_Kupplungs] [REA lockfix_readback_fullscale B: 1K0 full valve above 105 steps]
+#define GEN2_REQUEST_FULL_7H0 85       // 7H0: full valve from 0xD6, so 99 % = 0xD4 (2026-11-27; before, 82-99 % all gave full lock on a 7H0) [REA lockpath_gen2_7h0 L4, lockfix_readback_fullscale B]
 #define GEN2_REQUEST_FULL_BYTE 0xFD // 100 %: full valve on both 7H0 and 1K0 [REA audit_gen2_7h0 #55]
-#define GEN2_FEEDBACK_FULL 106 // read-back: % = (0x2C0 b1 - 0x80) x 100 / 106, clamped to 100 [KM Allrad_1.Kupplungssteifigkeit_Mitte__Ist] [REA audit_gen2_7h0 #57: top ~0xEC 1K0 / ~0xD7 7H0 -> a 7H0 at full lock reads ~82 %]
+#define GEN2_FEEDBACK_FULL 105 // 1K0 read-back: % = (0x2C0 b1 - 0x80) x 100 / 105, clamped to 100 - full valve reads 0xE9-0xEC (sensor) [KM Allrad_1.Kupplungssteifigkeit_Mitte__Ist] [REA lockfix_readback_fullscale B, MODELLED]
+#define GEN2_FEEDBACK_FULL_7H0 85 // 7H0 read-back: full valve reads 0xD5-0xD7 after any settled partial lock (0xFE only after a fast jump) -> / 85 so full lock shows 100 % (2026-11-27; it showed ~82 %) [REA lockfix_readback_fullscale B, MODELLED]
+extern volatile uint8_t gen2UnitType; // 0 = not known yet, 1 = 7H0 (its 0x2C0 is DLC 8), 2 = 1K0 (DLC 4) - set by the read-back decode
 
 // ----- Gen4 0BR (4) - Bremse_4 byte 0, (b0 - 0x80) x 112; 1-99 % = 0x81..0xFC
 #define GEN4_REQUEST_FULL 125      // steps above 0x80 for 100 % (1-99 % -> 1..124) [REA audit_gen4_0br #14/#21]
 #define GEN4_REQUEST_FULL_BYTE 0xFE // 100 %: 'mode 4' = the unit's ramped capacity, always >= 0xFD [REA audit_gen4_0br §8 / #43]
-#define GEN4_FEEDBACK_FULL 125     // 0x2C0 b1 - 0x80 at 100 % (0xFE = at full capacity) [REA audit_gen4_0br #22]
+#define GEN4_FEEDBACK_FULL 125     // 0x2C0 b1 - 0x80 at the top proportional step 0xFD (0xFE = at full capacity) [REA audit_gen4_0br #22]. 2026-11-27: the decode shows % of the present capacity (gen4CapacityUnits) - not used there any more
 
 // ----- Gen4.1 GM FDCM (41) - 0x1CE secondary axle torque request in Nm
 #define GEN41_REQUEST_STEP 4       // Nm per bit of 0x1CE byte 1 (empirical; 0xFF = 1020 Nm)
@@ -397,21 +405,21 @@ bool isSupportedGeneration(uint8_t generation);   // can be picked from the web 
 // ----- Gen5 0CQ (50) / VAQ (52) - ESP_14 request byte, 0.4 %/step; feedback the same scale
 #define GEN50_REQUEST_FULL 250     // ESP_14 value at 100 % (0xFA); above it the unit ignores ESP_14 [REA audit_gen5_0cq S13, spec D1]
 #define GEN50_FEEDBACK_FULL GEN50_REQUEST_FULL // Allrad_03 b2 ALR_Ist_Proz 0..250 [KM 0.4 %] [REA audit A23]
-#define GEN52_FEEDBACK_FULL GEN50_REQUEST_FULL // Quersperre_03 b2 QUER_Ist_Proz 0..250 [KM 0.4 %] [REA audit §4: scale not in the dump - bench]
+#define GEN52_FEEDBACK_FULL 200 // Quersperre_03 b2 QUER_Ist_Proz at full lock: MEASURED 200 (0xC8 / 0xE1 / 0xFA requests all read 80 % = 200 on the bench, standstill cap - StandaloneCAN VAQ ESP_14 notes). 2026-11-27 (Adam): full lock shows 100 %, so full scale = the measured maximum, not the K-matrix 250 [REA audit §4: scale not in the dump]
 
-// ----- Gen5 0AY (51) - a PQ unit: Bremse_4 byte 0 like Gen4, but 100 % = 0xFD (0xFE = HOLD on the 0AY)
+// ----- Gen5 0AY (51) - a PQ unit: Bremse_4 byte 0 like Gen4, but 100 % = 0xFD (0xFE = hold or capacity on the 0AY - two routines, lockpath_gen5_0ay #4 - never sent)
 #define GEN51_REQUEST_FULL 125      // steps above 0x80 for 100 % [REA audit_gen5_0ay #11/#12]
 #define GEN51_REQUEST_FULL_BYTE 0xFD // 100 %: top request 14000 [REA audit_gen5_0ay #20/#23]
 #define GEN51_FEEDBACK_FULL 125     // 0x2C0 b1 - 0x80 at 100 % (0xFD / 0xFE read 100 %) [REA audit_gen5_0ay #26/#48]
 
 // ----- Ford Kuga (45) - 0x211 ESP torque ceiling C; feedback 0x260 in the same unit
-#define KUGA_REQUEST_FULL 1281     // 0x211 b2[3:0]:b3 at 100 % (V11.00.13, was 2294). REA model (audit_ford_kuga #92, d03_demand.txt):
+#define KUGA_REQUEST_FULL 1262     // 0x211 b2[3:0]:b3 at 100 % = KUGA_CEILING_C[100] (2026-11-27, lockfix_ford_kuga_lever §5: C = demand / 8 + 1; was 1281, then 2294). Older notes:
                                    // the unit's own demand can't go above C 1281 parked, so a ceiling above it cut nothing and every lock
                                    // % above ~56 % did the same. 2294 is the 0x260 reading at sensor FULL SCALE (shorted sensor, bench
-                                   // 2026-11-21), not a reachable demand. Bench check: 0x260 should plateau near 1281 for C >= 1281.
+                                   // 2026-11-21), not a reachable demand.
 #define KUGA_REQUEST_OPEN 8        // REA (audit_ford_kuga): C >= 8 already asks for pressure; C < 8 = no demand. 1 % = C 13 is a real lock [#53; not used in code]
 #define KUGA_FEEDBACK_ZERO 0             // trackF: 0 at zero measured torque (the old 0x0E3 was a stuck-sensor artefact) [REA #13: 2 once latched - reads 0 %]
-#define KUGA_FEEDBACK_FULL KUGA_REQUEST_FULL // same scale as the lock request in both modes; fb above 1281 (up to sensor full scale) clamps to 100 %
+#define KUGA_FEEDBACK_FULL 1813 // 0x260 fb at our 100 % (2026-11-27, lockfix_ford_kuga_lever §9): fb = torque from the MEASURED pressure; at the 7000 Nm / 12608 top the unit aims for 645 counts (32 bar) = 1813 at 20 C (1669-1862 over 0-80 C) - MODELLED, provisional: replace with the bench / Learn value at 100 %. Was 1281 (= the old C at 100 %); 2294 is the sensor rail, never reached with real pressure
 
 // ----- Land Rover FL2 / Evoque (46) - ABS/DSC direct torque request T; feedback = commanded torque, same unit
 #define LR_REQUEST_FULL 1500 // 100 % = T 1500 -> F15A0 24000 = the unit's own cap F1548 (cal 0x6532) [REA audit_landrover #52/#53]
@@ -422,7 +430,7 @@ bool isSupportedGeneration(uint8_t generation);   // can be picked from the web 
 #define VOLVO_P2G2_FEEDBACK_FULL 255 // status byte 6 read 0-255 = 0-100 % until a log gives the real scale [no OEM code]
 
 // ----- Volvo P2 facelift (3)
-#define VOLVO_P2G3_FEEDBACK_FULL 135 // byte 6 value read as 100 % engagement (V11.00.13, was 150) [KM -][REA audit_volvo_c166 #53/#74: byte 6 tops out at 135 = 0x87 (fixed zero 0x30D, 0 below ~0.9 V)]
+#define VOLVO_P2G3_FEEDBACK_FULL 135 // byte 6 value read as 100 % engagement (V11.00.13, was 150) [KM -][REA audit_volvo_c166 #53/#74: byte 6 tops out at 135 = 0x87 (fixed zero 0x30D, 0 below ~0.9 V)]. 2026-11-27: our 100 % now asks for D45E 8811 >= the sensor's 8643 (torque raw 1023, lockfix_volvo_p2_lever §8), so full lock should read 135 = 100 % (MODELLED - if the bench tops out lower, use that value)
 
 // ----- Volvo P3 Gen4 (43) - request via rpm / wheel-speed inputs (VolvoGen4_lockRequestInputs)
 #define VOLVO_G4_FEEDBACK_FULL 255 // byte 6 at full lock on the bench unit [BENCH][no OEM code; the S60R tops out at 135]
@@ -432,8 +440,8 @@ bool isSupportedGeneration(uint8_t generation);   // can be picked from the web 
 #define VOLVO_P1_FEEDBACK_FULL 540   // ** CAN CHANGE THIS ** engagement count shown as 100 % (the ceiling in the full pull and the wheelspin logs)
 
 // ----- Volvo SPC Gen5 (53) - 0x041 torque ceiling; feedback 0x126 setpoint
-#define VOLVO_SPC_REQUEST_FULL 0x0C80   // ** CAN CHANGE THIS ** 0x041 bytes 6-7 at 100 % (V11.00.13, was 0x7FFF): just under the ~3222-count limit where the unit stops following the ceiling (audit_ppc_spc_bmw #39, variants 0-2). Bench: confirm lock still rises up to here
-#define VOLVO_SPC_FEEDBACK_FULL 2033  // 0x126 bytes 0-1 count shown as 100 % (V11.00.13, was 6710 = 0xFFF x 1024 / 625): the setpoint our full ceiling allows - 0x0C80 x 1024 / 0xA4F x 16 = 19866 -> (>>4) x 1024 / 625 = 2033 [INF: assumes Ram40001030 is in the ceiling's unit]. Bench: set to the count at real full lock
+#define VOLVO_SPC_REQUEST_FULL 0x0C95   // 0x041 bytes 6-7 at 100 % (2026-11-27, was 0x0C80): 3221 = the highest value below the ">= full" branch - 0x0C96 releases the ceiling (lockfix_ppc_spc_frames §5). Ceiling = floor(v x 1024 / 2639) x 16 = 19984 of the 20000 capacity [MODELLED]
+#define VOLVO_SPC_FEEDBACK_FULL 2046  // 0x126 bytes 0-1 count shown as 100 % (2026-11-27, was 2033 = the old 0x0C80 ceiling 19856): our 100 % -> setpoint 19984 -> (>> 4) x 1024 / 625 = 2046 (lockfix_ppc_spc_frames §7, MODELLED). Bench: set to the count at real full lock
 
 // ----- SAAB 9-3 XWD (44) - feedback only
 #define SAAB_93_FEEDBACK_FULL 255  // 11-bit status >> 3 read 0-255 = 0-100 % [no OEM code]
