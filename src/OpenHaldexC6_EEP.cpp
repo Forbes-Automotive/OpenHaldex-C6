@@ -485,6 +485,27 @@ void readEEP() // function to read stored preferences into runtime variables
       pref.putBool("lp1127", true); // done - don't run again
     }
 
+    // V11.00.16 one-off (Volvo P1, gen 31): OEM mode outside Stock now sends our lock inputs (torque, rpm,
+    // wheel / road speed, brake, handbrake, pulse counters - frameEditMaskDefaults). A saved P1 OEM mask still
+    // on the old default (0 = untouched passthrough in every mode) moves to the new default; a mask someone
+    // changed keeps its choices (frameEditKeepRequired above already switched torque / rpm / speeds on).
+    // A P1 car also gets Follow Brake on (the brake opens the clutch, as stock); it can be switched off.
+    // Runs once, then "p1oem16" is saved so it never runs again.
+    if (!pref.getBool("p1oem16", false))
+    {
+      if ((frameEditMask[FE_GEN_VOLVO_P1] & ~frameEditLockDriven[FE_GEN_VOLVO_P1]) == 0)
+      {
+        frameEditMask[FE_GEN_VOLVO_P1] = frameEditMaskDefaults[FE_GEN_VOLVO_P1]; // old default (only the forced blocks) -> new default
+        frameEditMasksChanged = true;
+      }
+      if (haldexGeneration == GEN_VOLVO_P1 && !followBrake)
+      {
+        followBrake = true;                        // P1 default: follow the brake
+        pref.putBool("followBrake", followBrake); // save it
+      }
+      pref.putBool("p1oem16", true); // done - don't run again
+    }
+
     if (frameEditMasksChanged)
     {
       pref.putBytes("feMask", frameEditMask, sizeof(frameEditMask));       // persist missing normal defaults

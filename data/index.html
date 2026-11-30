@@ -474,9 +474,12 @@
             <!-- V11.00.1: Volvo P1 standalone - how the lock is shown to the AWD module.
                  Shown only for generation 31 (updateVolvoSaabHint in app.js). -->
             <section class="card" id="volvoP1Card" style="display:none;">
-                <h2>Volvo P1 Standalone</h2>
-                <p class="hint">In Standalone the controller plays the whole car to the AWD module. The mode buttons,
-                    Expert and Learn Haldex all ask for a lock %; this card sets how that lock % is shown to the module.</p>
+                <h2>Volvo P1 Lock Inputs</h2>
+                <p class="hint">Stock passes the car's frames through untouched. Every other mode (50:50, 60:40,
+                    75:25, FWD, Expert, Learn Haldex) asks for a lock %, and this card sets how that lock % is shown to
+                    the module: engine torque, rpm and a road speed that is never 0, so it responds with the ignition on,
+                    standing still. In normal mode the rest of the car's frames still go through; in Standalone the
+                    controller plays the whole car.</p>
 
                 <div class="cal-row">
                     <div class="cal-row-head">
@@ -1206,10 +1209,13 @@
             <section class="card">
                 <h2>Frame Editing (Advanced)</h2>
                 <p class="hint">Ticked = ours: OpenHaldex sends its own whole frame for that ID and holds the car's back. Unticked = the car's frame goes through untouched. Same in normal and standalone mode. Saved immediately, current generation only.</p>
-                <p class="hint" id="frameEditP1Hint" style="display:none;">Volvo P1 in Standalone: a ticked frame is
-                    made up by the controller, an unticked one is the car's own frame passed through. Untick them all and
+                <p class="hint" id="frameEditP1Hint" style="display:none;">Volvo P1: a ticked frame is made up by the
+                    controller, an unticked one is the car's own frame passed through (Stock always passes them all).
+                    Normal mode ticks the lock inputs by default (torque, rpm, wheel / road speed, brake, handbrake,
+                    pulse counters); torque, rpm and the speeds can't be unticked there. In Standalone, untick them all and
                     the module sees the real car; then tick them back one at a time on a drive to find the one it won't
-                    accept. Follow Brake / Follow Handbrake only reach the module through the controller's own frames.</p>
+                    accept. Follow Brake / Follow Handbrake only reach the module through the controller's own frames
+                    (brake pressure + torque frame, handbrake frame).</p>
                 <div id="frameEditList" class="frame-edit-list">
                     <p class="hint">Not available for this generation.</p>
                 </div>

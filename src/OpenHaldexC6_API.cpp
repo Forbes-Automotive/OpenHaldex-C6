@@ -413,7 +413,8 @@ static void statusOutgoing(AsyncWebServerRequest *request)
         const bool steerSupported = haldexGeneration != 41 && haldexGeneration != 42 &&
                                     haldexGeneration != GEN_LANDROVER_GEN4 && // V11.00.13: no LR steering decode
                                     (!isVolvoOrSaabGeneration(haldexGeneration) ||
-                                     haldexGeneration == GEN_VOLVO_GEN4); // V11.00.5: Volvo P3 shown (display only, scale estimated)
+                                     haldexGeneration == GEN_VOLVO_GEN4 || // V11.00.5: Volvo P3 shown (display only, scale estimated)
+                                     haldexGeneration == GEN_VOLVO_P1);    // V11.00.16: Volvo P1 0x02804026 (display only, scale estimated) - was always "Unhealthy"
         const bool steerHealthy = steerSupported && chassisOk && receivedSteeringMs != 0 &&
                                   (millis() - receivedSteeringMs) <= steeringStaleMs;
         data["steeringHealthy"] = steerHealthy;
@@ -1021,6 +1022,13 @@ static void settingsIncoming(AsyncWebServerRequest *request, const String &body)
             if (oldGeneration != haldexGeneration && !keepLearnTable && !haldexLearnActive)
             {
                 learnTableForget();
+            }
+            // V11.00.16: picking the Volvo P1 turns Follow Brake on (its default: the brake opens the
+            // clutch, as stock). It can be switched off afterwards; a followBrake in this same request
+            // (e.g. a config import) is applied below and wins.
+            if (oldGeneration != haldexGeneration && haldexGeneration == GEN_VOLVO_P1)
+            {
+                followBrake = true;
             }
         }
     }

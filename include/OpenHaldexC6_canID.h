@@ -584,6 +584,7 @@
 #define VOLVO_P1_RPM_PER_KMH_GEAR2 66  // ** CAN CHANGE THIS ** 2nd gear, rpm per km/h (logs: 65-66; 30 km/h = ~2000 rpm, as in Drive.csv at 56.9 s)
 #define VOLVO_P1_RPM_PER_KMH_GEAR3 44  // ** CAN CHANGE THIS ** 3rd gear, rpm per km/h (logs: 43-44)
 #define VOLVO_P1_RPM_MAX 6500          // ** CAN CHANGE THIS ** rpm never sent higher than this (the pull log topped out at ~5,600)
+#define VOLVO_P1_STEER_DEG_PER_COUNT 0.25f // 0x02804026 steering, degrees per count - ESTIMATE (display only): the logs top out at +-1,740 counts (drift / steering logs), 0.25 puts that at ~435 deg, about full lock on a V50. Check with a parked full lock each way
 #define VOLVO_P1_STEER_CHECK_BASE 0x02 // 0x0340412E byte 3 = this - (byte 0 nibbles swapped + byte 1 bit 7 + bytes 4-7), with byte 0 bit 6 clear (0x04 when set). Fits all 26,820 logged frames
 #define VOLVO_P1_LEARN_SETTLE_MS 600  // ** CAN CHANGE THIS ** Learn: wait this long at each step (engagement trails torque by 100-400 ms in the logs; other generations use 400)
 

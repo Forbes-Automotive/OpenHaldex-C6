@@ -2,7 +2,7 @@
 #include <OpenHaldexC6_defs.h>
 
 // Current firmware version
-#define FW_VERSION "11.00.15" // also bump data/version.json ("fs")
+#define FW_VERSION "11.00.16" // also bump data/version.json ("fs")
 
 // Hardware (PCB) version shown in System Info. One board so far; when a second
 // one exists, readBoardRev() (OpenHaldexC6_defs.h, not written yet) picks it.
@@ -1085,6 +1085,19 @@ V11.00.15 - (2026-11-29, BETA) Lock-path audit fixes. Every unit's
           until a bench.
         - Volvo SPC (53): rpm / usage mode / configuration / pedal / torque frames filled in (all-zero gave 0 % at any
           request); 100 % = 0x0C95, read-back full scale 2046. Never benched - follow lockfix_ppc_spc_frames §8.
+V11.00.16 - (2026-11-29, BETA) Volvo P1 (S40 / V50, gen 31) modes in normal mode + steering health.
+        From Simon's V50 logs (documents/vehicle-logs/gen3/VOLVO_P1_LOGS_2026-11-29.md):
+        - Normal (OEM) mode outside Stock now sends our lock inputs - torque / pedal / brake switch, rpm, wheel speeds, road
+          speed (Road Speed setting, never 0), brake pressure, handbrake, pulse counters - built from the lock % by the P1
+          builders. Every other car frame (CEM pages incl. the VIN, steering, DSTC) passes. 50:50 / 60:40 / 75:25 / Expert /
+          Learn now act on the P1 with the ignition on, standing still (before: OEM mask 0 = passthrough in every mode).
+          Stock = untouched passthrough. Torque / rpm / both speeds can't be unticked in OEM (frameEditLockDriven 0x0F).
+        - Follow Brake on by default for the P1 (picking gen 31 turns it on; one-off "p1oem16" turns it on for a saved P1
+          and moves a saved OEM mask still on the old default to the new one). Switching it off keeps the brake from the module.
+        - Steering angle decoded from 0x02804026 (12-bit, 2048 = straight, scale 0.25 deg/count ESTIMATED, display only) -
+          Diagnostics "Steering Health" was always "Unhealthy" on the P1. Not used for the lock.
+        - Settings card renamed "Volvo P1 Lock Inputs" (applies to normal mode too); frame-edit hint updated.
+        Untested on a car: whether the module obeys a torque frame that isn't the ECM's (standalone never locked).
 */
 
 

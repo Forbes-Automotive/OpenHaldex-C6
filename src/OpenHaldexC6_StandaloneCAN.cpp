@@ -5877,6 +5877,13 @@ void Saab93_frames1000()
 // every block off the module sees the real car, and switching our frames on one
 // at a time on a drive shows which of ours it won't accept.
 //
+// V11.00.16 - normal (OEM) mode outside Stock uses the same builders for the
+// blocks ticked in its own mask (default: torque, rpm, wheel speeds, road speed,
+// brake pressure, handbrake, pulse counters - globals.cpp frameEditMaskDefaults);
+// every other car frame (CEM pages incl. the VIN, steering, DSTC ...) passes
+// through. So 50:50 / 60:40 / 75:25 work with the ignition on, standing still,
+// like the other generations. Stock = untouched passthrough.
+//
 // What goes in them:
 //   - Steady bytes: a real frame of each, taken from Drive.csv at 56.9 s
 //     (30 km/h, light throttle, no brake, wheel straight).
