@@ -1021,6 +1021,17 @@ static void chsDecodeVolvoP1(const twai_message_t &frame)
     tcForceModeFlag = bitRead(frame.data[6], 4);
     asrForceModeFlag = tcForceModeFlag; // the P1 has one DSTC switch - show it on the ASR pill too
   }
+  else if (frame.identifier == VOLVO_P1_STEERING_ID)
+  {
+    // V11.00.16: steering angle, display only (Diagnostics "Steering Health" / angle). The P1 is not in the
+    // steering lock-scale list (getSteeringCurveScale: VAG gens only), so this never changes the lock.
+    // b0 bits 0-3 + b1 = 12-bit, 2048 = straight, + = right [KM -][REA none][LOG: holds when parked turned].
+    const int32_t raw = (int32_t)(((frame.data[0] & 0x0F) << 8) | frame.data[1]);
+    const int32_t fromCentre = raw - 2048;
+    receivedSteeringAngle = fabsf((float)fromCentre * VOLVO_P1_STEER_DEG_PER_COUNT); // scale estimated (canID.h)
+    receivedSteeringNegative = (fromCentre < 0);
+    receivedSteeringMs = millis();
+  }
 }
 
 // Read one chassis frame for the active generation. Each car only reads its own
