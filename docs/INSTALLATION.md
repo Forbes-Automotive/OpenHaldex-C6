@@ -256,6 +256,8 @@ The controller goes into the Haldex's own connector, between the car and the cou
 > [!NOTE]
 > The two harnesses are different parts and are ordered separately. Non-VW cars (GM, Ford, Volvo, SAAB): get in touch for wiring.
 
+<!-- pagebreak -->
+
 ### With the Plug-and-Play Harness (Recommended)
 
 Under ten minutes on Generation 1, 2 and 4, and well under that on Generation 5.
