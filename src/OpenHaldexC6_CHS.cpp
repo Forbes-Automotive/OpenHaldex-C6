@@ -309,6 +309,30 @@ static void chsDecodeVag(const twai_message_t &m)
     }
     break;
 
+  case MOTOR_07:
+    // MQB Motor_07 (0x640) - engine temperatures from the ECU (vw_mqb.dbc Engine_07), for the dashboard
+    // Coolant / Oil gauges (V11.00.16 re-release; MQB had none - "--"):
+    //   SG_ MO_QBit_Oil_Temp      : 1|1   -> byte 0 bit 1, 1 = substitute value (skipped)
+    //   SG_ MO_QBit_Coolant_Temp  : 2|1   -> byte 0 bit 2, 1 = substitute value (skipped)
+    //   SG_ MO_Oil_Temp           : 16|8@1+ (1,-60)     -> byte 2, oil = raw - 60 degC
+    //   SG_ MO_Coolant_Temp       : 24|8@1+ (0.75,-48)  -> byte 3, coolant = raw x 0.75 - 48 degC
+    // MQB generations only (50 0CQ / 52 VAQ). Raw 0x00 / 0xFF (no value / error) skipped.
+    if ((haldexGeneration == 50 || haldexGeneration == 52) && m.data_length_code >= 4)
+    {
+      const uint32_t nowMs = millis();
+      if (!bitRead(m.data[0], 1) && m.data[2] != 0x00 && m.data[2] != 0xFF)
+      {
+        receivedOilTemp = m.data[2] - 60.0f;
+        lastOilMs = nowMs;
+      }
+      if (!bitRead(m.data[0], 2) && m.data[3] != 0x00 && m.data[3] != 0xFF)
+      {
+        receivedCoolantTemp = m.data[3] * 0.75f - 48.0f;
+        lastCoolantMs = nowMs;
+      }
+    }
+    break;
+
   case ESP_05:
     // MQB ESP_05 (0x106) - brake-pressure / brake-pedal broadcast (vw_mqb.dbc):
     //   SG_ ESP_Fahrer_bremst : 26|1@1+   -> byte 3 bit 2, "driver is braking"
