@@ -285,6 +285,16 @@ void readEEP() // function to read stored preferences into runtime variables
     otaUpdate = pref.getBool("otaUpdate", false);                          // load OTA update flag
     haldexGeneration = pref.getUChar("haldexGen", 1);                      // load haldex generation with default
     if (haldexGeneration == 5) haldexGeneration = 50;                      // migrate legacy Gen5 -> Gen5 (0CQ)
+    // 2026-12-01: a unit set up from an erased flash (web installer) saved generation 0 on its first boot -
+    // haldexGeneration had no starting value. 0 has no frame blocks: OEM mode passed the car's frames untouched
+    // (no pump with the engine off), standalone sent no Gen1 bus, the Frame Editing card said "Not available",
+    // and the web dropdown still showed Gen1. Anything not in the list (42 = serial-lab bench only) -> Gen1, saved.
+    if (!isSupportedGeneration(haldexGeneration) && haldexGeneration != 42)
+    {
+      DEBUG("EEPROM - saved generation %u is not valid, set to Gen1", (unsigned)haldexGeneration);
+      haldexGeneration = 1;
+      pref.putUChar("haldexGen", haldexGeneration);
+    }
     udsApplyDefaultIds(); // UDS pair follows the generation from boot (0x71E/0x788 for the VAQ), not only once the poller connects
     // V11.00.14: a unit still on the old one-for-all geometry (Audi TT Mk3, also
     // what a first boot saves) gets its generation's car instead. Typed-in figures stay.

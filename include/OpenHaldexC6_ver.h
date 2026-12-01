@@ -1107,6 +1107,15 @@ V11.00.16 - (2026-11-29, BETA) Volvo P1 (S40 / V50, gen 31) modes in normal mode
           b7 is unscaled / unverified - not used).
         - MQB (0CQ 50 / VAQ 52): oil + coolant from the ECU's Motor_07 (0x640 b2 raw - 60, b3 x 0.75 - 48), skipped while
           its QBit (b0.1 oil, b0.2 coolant) flags a substitute value - the MQB gauges were always "--" before.
+        Generation 0 after a fresh install (2026-12-01, Adam's own Gen1 module flashed with 11.00.16: no lock in any
+        mode, no pump in OEM, Frame Editing "Not available for this generation"; serial lab GEN read 0).
+        - Cause (since V11.00.8, when the first-boot branch in readEEP started to really run): haldexGeneration had no
+          starting value, so an erased flash saved generation 0. 0 has no frame blocks - OEM passed the car's frames
+          untouched (ignition only = rpm 0 = pump off) and standalone sent no Gen1 bus. The web dropdown turned 0 into
+          "Gen1" (data.haldexGeneration || 1), so the page looked right.
+        - haldexGeneration starts at 1; a saved generation that isn't in the list (42 = serial-lab bench) loads as Gen1
+          and is saved again, so units already on 0 repair themselves at boot.
+        - Web: a generation with no option leaves the box blank with an error note instead of showing Gen1.
 */
 
 

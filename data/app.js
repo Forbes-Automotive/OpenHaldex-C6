@@ -401,8 +401,14 @@ async function initStoredSettings() {
   try {
     const data = await fetchJson("/api/settings");
     // values
-    document.getElementById("haldexGeneration").value =
-      data.haldexGeneration || 1;
+    // 2026-12-01: no "|| 1" fallback - a unit saved as generation 0 showed "Gen1" here while it ran no
+    // Gen1 frames. A value with no option leaves the box blank and says so; picking one fixes it.
+    const genSelect = document.getElementById("haldexGeneration");
+    genSelect.value = String(data.haldexGeneration);
+    if (genSelect.value !== String(data.haldexGeneration)) {
+      genSelect.selectedIndex = -1;
+      showNotification("Haldex generation not set (" + data.haldexGeneration + ") - pick it in Settings", "error");
+    }
     _canSpeedKbps = data.canSpeedKbps || 500;
     updateVolvoSaabHint(data.haldexGeneration || 1);
     document.getElementById("tcForceModeValue").value     = data.tcForceModeValue     ?? 2;
