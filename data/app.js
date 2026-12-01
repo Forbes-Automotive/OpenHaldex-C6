@@ -643,7 +643,7 @@ async function refreshStatus() {
     );
     document.getElementById("rpm").textContent = displayValue(data.rpm);
     document.getElementById("boost").textContent = displayValue(data.boost);
-    document.getElementById("coolantTemp").textContent = displayValue(data.coolantTemp); // PQ Kombi_2 (V11.00.4)
+    document.getElementById("coolantTemp").textContent = displayValue(data.coolantTemp); // PQ Motor_2 / Kombi_2 (V11.00.16)
     document.getElementById("oilTemp").textContent = displayValue(data.oilTemp);
 
     document.getElementById("lockTarget").textContent = data.expertPT

@@ -75,23 +75,21 @@ static void sendError(AsyncWebServerRequest *request, int code, const char *erro
 // the other makes, which don't send it, show "--".
 static void addEngineTemps(JsonDocument &data)
 {
-    uint32_t lastSeenMs = lastKombi2Ms; // copy first, then read the clock (the CAN task can change it)
-    bool isKombi2Fresh = false;
-    if (lastSeenMs != 0 && (millis() - lastSeenMs) <= KOMBI2_TIMEOUT_MS)
-    {
-        isKombi2Fresh = true;
-    }
+    // V11.00.16: coolant and oil are judged separately - a car whose cluster sends Kombi_2 with no oil
+    // sender (byte 3 = 0 -> "-60 C") still shows its coolant (from the ECU's Motor_2), and oil shows "--".
+    const uint32_t coolantMs = lastCoolantMs; // copy first, then read the clock (the CAN task can change it)
+    const uint32_t oilMs = lastOilMs;
+    const uint32_t now = millis();
 
-    if (isKombi2Fresh)
-    {
+    if (coolantMs != 0 && (now - coolantMs) <= ENGINE_TEMP_TIMEOUT_MS)
         data["coolantTemp"] = (int)lroundf(receivedCoolantTemp); // lroundf = round to the nearest whole number (works below zero too)
-        data["oilTemp"] = (int)lroundf(receivedOilTemp);
-    }
     else
-    {
         data["coolantTemp"] = nullptr;
+
+    if (oilMs != 0 && (now - oilMs) <= ENGINE_TEMP_TIMEOUT_MS)
+        data["oilTemp"] = (int)lroundf(receivedOilTemp);
+    else
         data["oilTemp"] = nullptr;
-    }
 }
 
 // Long Learn start: {"testAll": bool}. Same pre-flight as the manual learn plus

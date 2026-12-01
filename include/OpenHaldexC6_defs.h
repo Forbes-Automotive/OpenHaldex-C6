@@ -288,10 +288,12 @@ extern bool receivedKl15;          // MQB ZAS_Kl_15 (ignition on), from Klemmen_
 extern uint32_t lastKl15Ms;         // millis() of the last Klemmen_Status_01; 0 = never seen
 bool ignitionOn();                  // KL15 on and fresh; false when unknown
 extern uint16_t receivedVehicleBoost;
-extern float receivedCoolantTemp;   // engine coolant temperature in degC, from PQ Kombi_2 (0x420) byte 4 (V11.00.4)
+extern float receivedCoolantTemp;   // engine coolant temperature in degC - PQ Motor_2 (0x288) byte 1 from the ECU, else Kombi_2 (0x420) byte 4 (V11.00.16)
 extern float receivedOilTemp;       // engine oil temperature in degC, from PQ Kombi_2 (0x420) byte 3 (V11.00.4)
-extern uint32_t lastKombi2Ms;       // millis() of the last Kombi_2 frame; 0 = never seen
-#define KOMBI2_TIMEOUT_MS 2000      // no Kombi_2 for this long = temperatures unknown, shown as "--"
+extern uint32_t lastCoolantMs;      // millis() of the last VALID coolant reading (either source); 0 = never
+extern uint32_t lastEcuCoolantMs;   // millis() of the last valid Motor_2 coolant - while fresh, Kombi_2's copy is ignored
+extern uint32_t lastOilMs;          // millis() of the last VALID Kombi_2 oil reading; 0 = never
+#define ENGINE_TEMP_TIMEOUT_MS 2000 // no valid reading for this long = unknown, shown as "--"
 extern uint8_t haldexGeneration;
 
 // ===== Volvo / SAAB Haldex generations (added V10.00.0) =====

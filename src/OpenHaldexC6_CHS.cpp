@@ -292,6 +292,21 @@ static void chsDecodeVag(const twai_message_t &m)
     // Captured for diag display and as the source for the optional
     // followBrake / invertBrake CAN override applied before forwarding.
     brakeFromCAN = bitRead(m.data[2], 0);
+
+    // V11.00.16: engine coolant from the ECU itself - vw_pq.dbc Engine_2:
+    //   SG_ MO2_Coolant_T        : 8|8@1+ (0.75,-48)  -> byte 1, coolant = raw x 0.75 - 48 degC
+    //   SG_ MO2_Status_Coolant   : 18|1@1+            -> byte 2 bit 2, 1 = "temperature not OK" (substitute value)
+    // The cluster's Kombi_2 copy came through as empty on an S3 8P (customer, 2026-12-01), so the ECU's
+    // value is the first choice. PQ generations only (0x288 is not Motor_2 on the other platforms).
+    // Raw 0x00 / 0xFF (no value yet / error) are skipped, as is a "not OK" status.
+    if (isPqChassisGeneration() && m.data_length_code >= 3 &&
+        !bitRead(m.data[2], 2) && m.data[1] != 0x00 && m.data[1] != 0xFF)
+    {
+      receivedCoolantTemp = m.data[1] * 0.75f - 48.0f;
+      const uint32_t nowMs = millis();
+      lastCoolantMs = nowMs;
+      lastEcuCoolantMs = nowMs;
+    }
     break;
 
   case ESP_05:
@@ -376,11 +391,25 @@ static void chsDecodeVag(const twai_message_t &m)
     //   SG_ Kuehlmitteltemp__4_1__Kombi_2_    : 32|8@1+ (0.75,-48) -> byte 4, coolant = raw x 0.75 - 48 degC
     // Shown on the dashboard's Live Data card (V11.00.4). Gated to the PQ
     // generations like Kombi_1 below: other platforms use 0x420 for other things.
+    // V11.00.16: each value only counts when the cluster says it's good - vw_pq.dbc Cluster_2:
+    //   SG_ ErrorStatus_OilTemperature_4_1    : 1|1  -> byte 0 bit 1, 1 = oil temp sender fault / none
+    //   SG_ ErrorStatus__CoolantTemp__4_1     : 2|1  -> byte 0 bit 2, 1 = coolant fault
+    // and raw 0x00 / 0xFF (no value / error) are skipped: an S3 8P sent byte 3 = 0, which read "-60 C".
+    // Coolant from here only while the ECU's Motor_2 value isn't fresh (that one is preferred).
     if (isPqChassisGeneration() && m.data_length_code >= 5)
     {
-      receivedOilTemp = m.data[3] - 60.0f;             // byte 3: oil temp
-      receivedCoolantTemp = m.data[4] * 0.75f - 48.0f; // byte 4: coolant temp
-      lastKombi2Ms = millis();                                      // remember when, so old values go to "--"
+      const uint32_t nowMs = millis();
+      if (!bitRead(m.data[0], 1) && m.data[3] != 0x00 && m.data[3] != 0xFF)
+      {
+        receivedOilTemp = m.data[3] - 60.0f; // byte 3: oil temp
+        lastOilMs = nowMs;
+      }
+      const bool ecuCoolantFresh = lastEcuCoolantMs != 0 && (nowMs - lastEcuCoolantMs) <= ENGINE_TEMP_TIMEOUT_MS;
+      if (!ecuCoolantFresh && !bitRead(m.data[0], 2) && m.data[4] != 0x00 && m.data[4] != 0xFF)
+      {
+        receivedCoolantTemp = m.data[4] * 0.75f - 48.0f; // byte 4: coolant temp
+        lastCoolantMs = nowMs;
+      }
     }
     break;
 
