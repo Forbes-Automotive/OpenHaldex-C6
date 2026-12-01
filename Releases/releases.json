@@ -7,16 +7,16 @@
       "channel": "beta",
       "date": "2026-11-30",
       "ota": true,
-      "notes": "Volvo P1 (S40 / V50): 50:50 / 60:40 / 75:25 now act in normal mode - torque, rpm and a road speed are sent so the module responds with ignition on, standing still; Stock stays untouched passthrough. Follow Brake on by default for the P1. P1 steering angle decoded (Steering Health no longer always Unhealthy). Not yet car-tested. Engine temps: PQ coolant now from the ECU (Motor_2), a missing oil sender shows -- instead of -60 C; MQB coolant + oil from Motor_07.",
+      "notes": "Volvo P1 (S40 / V50): 50:50 / 60:40 / 75:25 now act in normal mode - torque, rpm and a road speed are sent so the module responds with ignition on, standing still; Stock stays untouched passthrough. Follow Brake on by default for the P1. P1 steering angle decoded (Steering Health no longer always Unhealthy). Not yet car-tested. Engine temps: PQ coolant now from the ECU (Motor_2), a missing oil sender shows -- instead of -60 C; MQB coolant + oil from Motor_07. Fix: a fresh (erased) install saved Haldex generation 0 - no lock in any mode while the page still showed Gen1; such units now come up as Gen1 by themselves, and the page flags an unknown generation.",
       "firmware": {
         "path": "V11.00.16/firmware.bin",
-        "size": 1573040,
-        "sha256": "f71b44d553a45cc5c24a73002ea0bca6050f00d8653abab09795dc4e763546cf"
+        "size": 1572848,
+        "sha256": "8a3290f70b8bfbdf45bb10bd39c2d8432fc0107cf42d47caf6564c489f605690"
       },
       "filesystem": {
         "path": "V11.00.16/littlefs.bin",
         "size": 458752,
-        "sha256": "d3a38ab21d0a17c6aa59c3e9590180e0f32d37ec62406474a3052994fac4d922"
+        "sha256": "55827b0a6c14d68ae56d2f3530c9a117ce1010df22a1127107594cd4866c5ce5"
       }
     },
     {
