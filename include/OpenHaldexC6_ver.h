@@ -1098,6 +1098,13 @@ V11.00.16 - (2026-11-29, BETA) Volvo P1 (S40 / V50, gen 31) modes in normal mode
           Diagnostics "Steering Health" was always "Unhealthy" on the P1. Not used for the lock.
         - Settings card renamed "Volvo P1 Lock Inputs" (applies to normal mode too); frame-edit hint updated.
         Untested on a car: whether the module obeys a torque frame that isn't the ECM's (standalone never locked).
+        PQ engine temperatures (2026-12-01, same 11.00.16 re-release) (customer S3 8P 2007 on 11.00.6: oil -60 C, coolant ~-40 C).
+        - Coolant from the ECU's Motor_2 (0x288 byte 1, x 0.75 - 48; skipped while MO2_Status_Coolant b2.2 = not OK),
+          the cluster's Kombi_2 byte 4 only while Motor_2 has none. PQ generations only (1 / 2 / 4 / 51).
+        - Kombi_2 oil / coolant only count when its error bits (b0.1 oil, b0.2 coolant) are clear and the byte isn't
+          0x00 / 0xFF - a missing oil sender now reads "--", not -60 C. Coolant and oil time out separately.
+        - The PQ ECU doesn't broadcast oil temperature on the drivetrain bus (only Kombi_2; vw_pq.dbc Engine_7 0x588
+          b7 is unscaled / unverified - not used).
 */
 
 

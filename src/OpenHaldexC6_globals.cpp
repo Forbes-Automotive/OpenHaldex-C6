@@ -91,9 +91,11 @@ uint16_t receivedVehicleRpm;
 bool receivedKl15 = false;
 uint32_t lastKl15Ms = 0;
 uint16_t receivedVehicleBoost;
-float receivedCoolantTemp = 0.0f; // engine coolant temperature (degC), from PQ Kombi_2
+float receivedCoolantTemp = 0.0f; // engine coolant temperature (degC), PQ Motor_2 (ECU) or Kombi_2 (cluster)
 float receivedOilTemp = 0.0f;     // engine oil temperature (degC), from PQ Kombi_2
-uint32_t lastKombi2Ms = 0;        // when the last Kombi_2 came in; 0 = never
+uint32_t lastCoolantMs = 0;       // last valid coolant reading; 0 = never
+uint32_t lastEcuCoolantMs = 0;    // last valid Motor_2 coolant; 0 = never
+uint32_t lastOilMs = 0;           // last valid oil reading; 0 = never
 uint8_t haldexGeneration;
 uint8_t tcForceModeValue     = 2; // default 50:50
 uint8_t hazardForceModeValue = 2; // default 50:50
