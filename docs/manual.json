@@ -1,0 +1,55 @@
+{
+  "product": "OpenHaldex-C6",
+  "subtitle": "Installation & Assembly Manual",
+  "firmware": "11.00.16",
+  "repo": "https://github.com/Forbes-Automotive/OpenHaldex-C6",
+  "pdf_name": "OpenHaldex-C6-Installation-Manual",
+  "cover_image": "Images/manual/oh-exploded.png",
+  "vars": {
+    "mx_ways": "12",
+    "repo_name": "Forbes-Automotive/OpenHaldex-C6",
+    "repo_url": "https://github.com/Forbes-Automotive/OpenHaldex-C6",
+    "fuse": "a 1 A fuse",
+    "power_feed": "The OpenHaldex-C6 takes its 12 V from the Haldex connector, the same feed the Haldex gets. On the Generation 5 6-pin connector that's **permanent 12 V** (Term30): set up Low Power Mode so it doesn't flatten the battery. The Generation 1, 2 and 4 8-pin connector has no permanent feed, so there it runs from the ignition (Term15).",
+    "disclaimer_extra": "**Drivetrain.** The OpenHaldex-C6 changes how the Haldex coupling locks. Use it off-road or on a closed course only. It may behave unpredictably and could increase drivetrain wear. Forbes Automotive is not responsible for damage resulting from the use of this device or its software.",
+    "fuse_line": "- **Fuse.** The OpenHaldex-C6 has its own **1 A fuse on the board**, and the Haldex connector's feed is already fused by the car, so tapping it there needs no extra fuse. If you feed pin 1 from anywhere else, fuse that feed close to where you tap in.",
+    "ground_line": "- **Ground from the same place as the power.** Take the ground from the same connector the 12 V comes from (the Haldex connector's ground pin). A clean, bare-metal chassis point works too. A poor ground is the most common cause of odd readings."
+  },
+  "plugs": [
+    {
+      "id": "main",
+      "type": "mx23a",
+      "pins": 12,
+      "title": "Main Plug (JAE MX23A 12-way)",
+      "subtitle": "Looking into the board's header: pin 1 top right, pin 7 bottom right",
+      "labels": {
+        "1": "+12 V",
+        "2": "Ground",
+        "3": "Chassis CAN Low",
+        "4": "Chassis CAN High",
+        "5": "Haldex CAN Low",
+        "6": "Haldex CAN High",
+        "7": "External mode button (+12 V)",
+        "8": "Brake switch in (+12 V)",
+        "9": "Brake out (Gen1 / Gen2)",
+        "10": "Handbrake switch in (+12 V)",
+        "11": "Handbrake out (Gen1)"
+      },
+      "note": "Grey pins are unused. Numbers are the board header's, as in the header photo above.",
+      "mirror": true
+    }
+  ],
+  "stills": [
+    {
+      "src": "Images/enclosure-assembly.gif",
+      "width": 520,
+      "frames": {
+        "oh-exploded": 0.0,
+        "oh-button-pin": 0.1,
+        "oh-shell": 0.2,
+        "oh-base": 0.33,
+        "oh-screws": 0.4
+      }
+    }
+  ]
+}

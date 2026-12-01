@@ -18,6 +18,7 @@
 ![Platform](https://img.shields.io/badge/platform-ESP32--C6-blue)
 ![Hardware](https://img.shields.io/badge/hardware-Haldex%20Gen1%20%7C%20Gen2%20%7C%20Gen3%20%7C%20Gen4%20%7C%20Gen5-green)
 [![Install Firmware](https://img.shields.io/badge/Install%20Firmware-Click%20Here-success?style=for-the-badge)](https://forbes-automotive.com/pages/module-software-updater)
+[![Installation Manual](https://img.shields.io/badge/Installation%20Manual-PDF-blue?style=for-the-badge)](docs/OpenHaldex-C6-Installation-Manual.pdf)
 
 </p>
 
@@ -26,6 +27,8 @@ OpenHaldex is an **open-source Haldex AWD controller** for Volkswagen and Audi G
 Install is easy with the new harnesses for later PQ & MQB chassis:
 
 **Lift seat -> Plug in -> Drive it**
+
+**Installation & Assembly Manual:** [read it on GitHub](docs/INSTALLATION.md) or [download the print-ready PDF](docs/OpenHaldex-C6-Installation-Manual.pdf): pinout, harness and Y-branch wiring, first setup and the DashCAN app.
 
 **Performance doesn't need to be expensive or complicated!**
 
@@ -644,7 +647,7 @@ The protocol is documented in [`documents/MOBILE_APP_OPENHALDEX.md`](documents/M
 - Route the long end along with the original connector back into the boot floor via. the OEM grommet
 - Install and secure the OpenHaldexC6 Controller to the new harness, pairing it with the original plug
 
-For full step‑by‑step instructions see the **[OpenHaldex Installation Guide](https://openhaldex.com/docs/OpenHaldex_Installation_Guide.pdf)**.
+For full step‑by‑step instructions see the **[OpenHaldex-C6 Installation & Assembly Manual](docs/OpenHaldex-C6-Installation-Manual.pdf)** (also on [openhaldex.com](https://openhaldex.com/docs/OpenHaldex_Installation_Guide.pdf)).
 
 **Installation & Assembly Manual:** [docs/INSTALLATION.md](docs/INSTALLATION.md) (print-ready PDF: [docs/OpenHaldex-C6-Installation-Manual.pdf](docs/OpenHaldex-C6-Installation-Manual.pdf)): the plug pinout, making up the MX23A plug, the harness and Y-branch wiring, and first setup.
 
