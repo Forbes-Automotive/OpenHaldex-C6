@@ -7,16 +7,16 @@
       "channel": "beta",
       "date": "2026-11-30",
       "ota": true,
-      "notes": "Volvo P1 (S40 / V50): 50:50 / 60:40 / 75:25 now act in normal mode - torque, rpm and a road speed are sent so the module responds with ignition on, standing still; Stock stays untouched passthrough. Follow Brake on by default for the P1. P1 steering angle decoded (Steering Health no longer always Unhealthy). Not yet car-tested. PQ engine temps: coolant now from the ECU (Motor_2); a missing oil sender shows -- instead of -60 C.",
+      "notes": "Volvo P1 (S40 / V50): 50:50 / 60:40 / 75:25 now act in normal mode - torque, rpm and a road speed are sent so the module responds with ignition on, standing still; Stock stays untouched passthrough. Follow Brake on by default for the P1. P1 steering angle decoded (Steering Health no longer always Unhealthy). Not yet car-tested. Engine temps: PQ coolant now from the ECU (Motor_2), a missing oil sender shows -- instead of -60 C; MQB coolant + oil from Motor_07.",
       "firmware": {
         "path": "V11.00.16/firmware.bin",
-        "size": 1572832,
-        "sha256": "293d8a28ae3227f9ea2feb5586935a8a344a658aa723dd4c3604df467c26fdb1"
+        "size": 1573040,
+        "sha256": "f71b44d553a45cc5c24a73002ea0bca6050f00d8653abab09795dc4e763546cf"
       },
       "filesystem": {
         "path": "V11.00.16/littlefs.bin",
         "size": 458752,
-        "sha256": "313ec34177a2a50c4c7923350d1741fb71bc2a7e05ef145e536eb1b83ab7d96c"
+        "sha256": "d3a38ab21d0a17c6aa59c3e9590180e0f32d37ec62406474a3052994fac4d922"
       }
     },
     {

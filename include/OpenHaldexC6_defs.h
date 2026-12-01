@@ -288,8 +288,8 @@ extern bool receivedKl15;          // MQB ZAS_Kl_15 (ignition on), from Klemmen_
 extern uint32_t lastKl15Ms;         // millis() of the last Klemmen_Status_01; 0 = never seen
 bool ignitionOn();                  // KL15 on and fresh; false when unknown
 extern uint16_t receivedVehicleBoost;
-extern float receivedCoolantTemp;   // engine coolant temperature in degC - PQ Motor_2 (0x288) byte 1 from the ECU, else Kombi_2 (0x420) byte 4 (V11.00.16)
-extern float receivedOilTemp;       // engine oil temperature in degC, from PQ Kombi_2 (0x420) byte 3 (V11.00.4)
+extern float receivedCoolantTemp;   // engine coolant temperature in degC - PQ Motor_2 (0x288) b1 (ECU) else Kombi_2 (0x420) b4; MQB Motor_07 (0x640) b3 (V11.00.16)
+extern float receivedOilTemp;       // engine oil temperature in degC - PQ Kombi_2 (0x420) b3; MQB Motor_07 (0x640) b2 (V11.00.16)
 extern uint32_t lastCoolantMs;      // millis() of the last VALID coolant reading (either source); 0 = never
 extern uint32_t lastEcuCoolantMs;   // millis() of the last valid Motor_2 coolant - while fresh, Kombi_2's copy is ignored
 extern uint32_t lastOilMs;          // millis() of the last VALID Kombi_2 oil reading; 0 = never

@@ -1105,6 +1105,8 @@ V11.00.16 - (2026-11-29, BETA) Volvo P1 (S40 / V50, gen 31) modes in normal mode
           0x00 / 0xFF - a missing oil sender now reads "--", not -60 C. Coolant and oil time out separately.
         - The PQ ECU doesn't broadcast oil temperature on the drivetrain bus (only Kombi_2; vw_pq.dbc Engine_7 0x588
           b7 is unscaled / unverified - not used).
+        - MQB (0CQ 50 / VAQ 52): oil + coolant from the ECU's Motor_07 (0x640 b2 raw - 60, b3 x 0.75 - 48), skipped while
+          its QBit (b0.1 oil, b0.2 coolant) flags a substitute value - the MQB gauges were always "--" before.
 */
 
 
