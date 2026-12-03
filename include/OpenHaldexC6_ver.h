@@ -2,7 +2,7 @@
 #include <OpenHaldexC6_defs.h>
 
 // Current firmware version
-#define FW_VERSION "11.00.16" // also bump data/version.json ("fs")
+#define FW_VERSION "11.00.17" // also bump data/version.json ("fs")
 
 // Hardware (PCB) version shown in System Info. One board so far; when a second
 // one exists, readBoardRev() (OpenHaldexC6_defs.h, not written yet) picks it.
@@ -1116,6 +1116,14 @@ V11.00.16 - (2026-11-29, BETA) Volvo P1 (S40 / V50, gen 31) modes in normal mode
         - haldexGeneration starts at 1; a saved generation that isn't in the list (42 = serial-lab bench) loads as Gen1
           and is saved again, so units already on 0 repair themselves at boot.
         - Web: a generation with no option leaves the box blank with an error note instead of showing Gen1.
+V11.00.17 - (2026-12-03, BETA) Gen2 KWP login fix
+        - kwpTp20Transact() refused any request over 5 bytes (one TP2.0 frame), so the Gen2 level-3 key
+          "27 04 K3 K2 K1 K0" (6 bytes) was never sent - silently: no NRC, no log, groups 0x32 / 0x33 never
+          appeared. The V11.00.10 login could not work. Longer requests are now split like the unit's own
+          answers (1K0 capture): first frame 2s 00 LL + 5 bytes, then 1s + the rest (ACK wanted), 10 ms apart,
+          up to 103 bytes (15 frames = the A0/A1 block size). 5 bytes or fewer = one frame, as before.
+          A missing answer to the key is now logged. Key (seed + 0x762B) and address 0x0A unchanged - both right.
+          Found by the 2026-12-02 flash read-back study (Gen2 + Gen4 reports, independently). Not car-tested.
 */
 
 
