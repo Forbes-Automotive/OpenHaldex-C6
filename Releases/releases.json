@@ -3,6 +3,23 @@
   "latest": "11.00.6",
   "releases": [
     {
+      "version": "11.00.17",
+      "channel": "beta",
+      "date": "2026-12-03",
+      "ota": true,
+      "notes": "Beta. Gen2 (7H0 / 1K0) live diagnostics: the level-3 login key is now actually sent (split over two TP2.0 frames), so the pump current, valve duty and valve current groups (0x32 / 0x33) can show. The login added in 11.00.10 never sent its key. Not yet car-tested. Everything else as 11.00.16.",
+      "firmware": {
+        "path": "V11.00.17/firmware.bin",
+        "size": 1573104,
+        "sha256": "a9e29244ed8b08108aad0e94ad389982d8e0fa46fe3969636e9b76f5d9456a68"
+      },
+      "filesystem": {
+        "path": "V11.00.17/littlefs.bin",
+        "size": 458752,
+        "sha256": "1a5b2154c4a3648eaf7c8e4b829b528187edb369170d6cbf7b21ee5e7d7f6bd1"
+      }
+    },
+    {
       "version": "11.00.16",
       "channel": "beta",
       "date": "2026-11-30",

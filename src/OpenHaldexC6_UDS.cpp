@@ -251,6 +251,8 @@ static float vagScale(uint8_t formula, uint8_t a, uint8_t b)
 
 // Gen2 SecurityAccess level 3 (V11.00.10, leaf_trace/diag_gen2_7h0.md §6): 27 03 -> 67 03 + 4-byte
 // [REA audit_gen2_7h0 #84/#85/F11: confirmed exactly; sendKey without a fresh 67 03 -> 7F 27 12]
+// [11.00.17: the audit checked these BYTES against the unit, not that kwpTp20Transact could SEND them -
+//  it refused > 5 bytes until 11.00.17, so 27 04 never left. Check the transport, not just the message.]
 // seed (BE), 27 04 + key (BE) -> 67 04 34. key = seed + 0x762B, fixed in 7H0 and 1K0 code (checked
 // against a real seed/key pair in a 1K0 EEPROM dump) - no login code. It unlocks measuring groups
 // 0x32-0x37 (pump current, valve duty / current) for as long as the TP2.0 channel stays open.
@@ -629,25 +631,57 @@ static bool tp20OpenChannel(uint32_t &testerTxId, uint32_t &ecuTxId, uint32_t ti
     return true;
 }
 
-// Send a single-telegram KWP request and collect the response. Returns the KWP
+// Send one KWP request telegram and collect the response. Returns the KWP
 // payload length (>=1) on success, 0 on failure/timeout. txSeq is the running
-// TP2.0 send sequence and is advanced across calls.
+// TP2.0 send sequence and is advanced across calls (one step per frame sent).
+//
+// V11.00.17: a request longer than 5 bytes is split over several frames, the same way the unit
+// sends its own long answers (1K0 capture, vehicle-logs/vw-pq/1K0 554A: 21 00 30 .. 22 .. 27 .., then
+// 18 .. and the tester ACKs B9):
+//   first frame  [0x2|seq][len_hi][len_lo][5 bytes]   0x2 = more frames follow, no ACK wanted
+//   middle       [0x2|seq][7 bytes]
+//   last frame   [0x1|seq][1..7 bytes]                0x1 = last frame, ACK wanted
+// A request of 5 bytes or fewer is one 0x1 frame, exactly as before. Up to 5 + 14 x 7 = 103 bytes =
+// 15 frames = the block size both sides agree in A0 / A1 (0x0F), so no ACK is due mid-telegram.
+// Until 11.00.17 this function refused anything over 5 bytes, so the Gen2 key "27 04 K3 K2 K1 K0"
+// (6 bytes) was never sent: the level-3 login added in V11.00.10 could not work.
+static constexpr uint8_t KWP_TP20_MAX_REQUEST = 103;
+
 static uint8_t kwpTp20Transact(uint32_t testerTxId, uint32_t ecuTxId, const uint8_t *req,
                                uint8_t reqLen, uint8_t &txSeq, uint8_t *out, uint8_t outCap,
                                uint32_t timeoutMs)
 {
-    if (reqLen == 0 || reqLen > 5) return 0;
+    if (reqLen == 0 || reqLen > KWP_TP20_MAX_REQUEST)
+    {
+        DEBUG("KWP TP2.0 - request of %u bytes not sent (1..%u)", (unsigned)reqLen, (unsigned)KWP_TP20_MAX_REQUEST);
+        return 0;
+    }
 
-    // Single first+last data frame: [0x1|seq][len_hi=0][len_lo=reqLen][payload...]
-    uint8_t frame[8] = {0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA};
-    frame[0] = (uint8_t)(0x10 | (txSeq & 0x0F)); // high nibble 1 = last frame, ACK expected
-    frame[1] = 0x00;
-    frame[2] = reqLen;
-    memcpy(&frame[3], req, reqLen);
-    if (!tp20SendRaw(testerTxId, frame, (uint8_t)(reqLen + 3))) return 0;
+    uint8_t sent = 0;
+    while (sent < reqLen)
+    {
+        uint8_t frame[8];
+        uint8_t len = 1;
+        if (sent == 0)
+        {
+            frame[1] = 0x00;   // telegram length, high byte
+            frame[2] = reqLen; // telegram length, low byte (first frame only)
+            len = 3;
+        }
+        uint8_t chunk = (uint8_t)(8 - len);
+        if (chunk > reqLen - sent) chunk = (uint8_t)(reqLen - sent);
+        memcpy(&frame[len], req + sent, chunk);
+        len = (uint8_t)(len + chunk);
+        sent = (uint8_t)(sent + chunk);
 
-    const uint8_t expectAck = (uint8_t)((txSeq + 1) & 0x0F);
-    txSeq = expectAck;
+        const bool last = (sent >= reqLen);
+        frame[0] = (uint8_t)((last ? 0x10 : 0x20) | (txSeq & 0x0F));
+        if (!tp20SendRaw(testerTxId, frame, len)) return 0;
+        txSeq = (uint8_t)((txSeq + 1) & 0x0F);
+        if (!last) vTaskDelay(pdMS_TO_TICKS(10)); // the unit spaces its own frames ~10 ms (1K0 capture, A1 T3 = 0x4A)
+    }
+
+    const uint8_t expectAck = txSeq; // ACK carries the sequence after the last frame sent
     uint32_t deadline = millis() + timeoutMs; // V11.00.13: not const - a "response pending" pushes it out
 
     // Wait for the ECU ACK (0xBx). The ECU may skip it and start the response
@@ -838,8 +872,14 @@ static bool gen2SecurityLogin(uint32_t testerTxId, uint32_t ecuTxId, uint8_t &se
         return true; // a zero seed = level already unlocked (KWP convention) - no key needed [REA audit_gen2_7h0 F10: 7H0/1K0 never send it (answer 7F 27 12) - dead path, harmless]
     }
     const uint32_t key = gen2Key(seed);
+    // 6 bytes = two TP2.0 frames (kwpTp20Transact splits it; until 11.00.17 it was silently dropped here)
     const uint8_t sendKey[] = {0x27, 0x04, (uint8_t)(key >> 24), (uint8_t)(key >> 16), (uint8_t)(key >> 8), (uint8_t)key};
     n = kwpTp20Transact(testerTxId, ecuTxId, sendKey, sizeof(sendKey), seq, buf, sizeof(buf), 1000);
+    if (n == 0)
+    {
+        DEBUG("KWP Gen2 - no answer to the key (seed %08lX key %08lX)", (unsigned long)seed, (unsigned long)key);
+        return false;
+    }
     if (n >= 2 && buf[0] == 0x67 && buf[1] == 0x04)
     {
         DEBUG("KWP Gen2 - security level 3 unlocked");
