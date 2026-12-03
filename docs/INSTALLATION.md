@@ -313,7 +313,7 @@ Build a **Y-branch** between the two VW 6-pin connectors (car side `1J0-973-813`
 | 5 | Haldex CAN Low | MX pin 5 |
 | 6 | Haldex CAN High | MX pin 6 |
 
-![Generation 5 6-pin Y-branch: pins 1 to 3 pass through, Term30 and ground branch to MX pins 1 and 2, chassis CAN to MX 3 / 4, MX 5 / 6 back to the Haldex](../Images/Gen4_Gen5_Y_Branch_Harness.png)
+![Generation 5 6-pin Y-branch: pins 1 to 3 pass through, Term30 and ground branch to MX pins 1 and 2, chassis CAN to MX 3 / 4, MX 5 / 6 back to the Haldex](../Images/openhaldex-harness-gen5-6pin.png)
 
 ### Manual Wiring: 8-Pin Y-Branch (Generation 1, 2 and 4)
 
@@ -353,6 +353,8 @@ Build the Y-branch between the two VW 8-pin connectors (car side `1J0-973-714`, 
 | 6 | Not used | |
 | 7 | Haldex CAN Low | MX pin 5 |
 | 8 | Haldex CAN High | MX pin 6 |
+
+![Generation 1, 2 and 4 8-pin Y-branch: pins 1 to 5 pass through, Term15 and ground branch to MX pins 1 and 2, chassis CAN (pins 7 / 8) to MX 3 / 4, MX 5 / 6 back to Haldex pins 7 / 8](../Images/openhaldex-harness-gen1-2-4-8pin.png)
 
 To let the controller manage the brake and handbrake signals instead of passing them straight through, see [Optional Wiring](#optional-wiring).
 

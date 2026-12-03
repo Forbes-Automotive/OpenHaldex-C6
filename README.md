@@ -690,7 +690,7 @@ Generation 1, 2 and 4 (8-pin):
 
 | Pin | Signal | Notes |
 |----|------|------|
-| 1 | Term15 | Pass-through: Vehicle → Haldex |
+| 1 | Term15 | Pass-through: Vehicle → Haldex and branch to MX Pin 1 |
 | 2 | Ground | Pass-through: Vehicle → Haldex and branch to MX Pin 2 |
 | 3 | Brake Light | Pass-through: Vehicle → Haldex |
 | 4 | Handbrake | Pass-through: Vehicle → Haldex |
@@ -711,6 +711,8 @@ Generation 1, 2 and 4 (8-pin):
 | 6 | N/A | Not Used |
 | 7 | Haldex CAN Low | From MX Pin 5 (Haldex side) |
 | 8 | Haldex CAN High | From MX Pin 6 (Haldex side) |
+
+![Generation 1, 2 and 4 (8-pin) Y-branch harness: pins 1 to 5 straight through, Term15 and ground spliced to MX pins 1 and 2, chassis CAN (pins 7 / 8) to MX 3 / 4, MX 5 / 6 back to Haldex pins 7 / 8](/Images/openhaldex-harness-gen1-2-4-8pin.png)
 
 Generation 5 (6-pin):
 - Vehicle Connector — `VW 1J0‑973‑813`:
@@ -735,7 +737,7 @@ Generation 5 (6-pin):
 | 5 | Haldex Low | From MX Pin 5 (Haldex side) |
 | 6 | Haldex High | From MX Pin 6 (Haldex side) |
 
-![Generation 5 (6-pin) Y-Branch Harness Diagram](/Images/Gen4_Gen5_Y_Branch_Harness.png)
+![Generation 5 (6-pin) Y-branch harness: pins 1, 2 and 3 straight through, Term30 and ground spliced to MX pins 1 and 2, chassis CAN (pins 5 / 6) to MX 3 / 4, MX 5 / 6 back to Haldex pins 5 / 6](/Images/openhaldex-harness-gen5-6pin.png)
 
 ### MX23A12NF Connector Pinout
 
