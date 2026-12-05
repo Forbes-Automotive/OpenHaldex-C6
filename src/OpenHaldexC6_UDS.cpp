@@ -16,6 +16,7 @@ enum UdsPollResult : uint8_t
 
 static bool gen2LoginLoaded = false;
 static uint32_t gen2LoginBlockedMs = 0;  // millis() of the last 7F 27 36 / 37, 0 = none
+static uint8_t kwpTp20TxBlockSize = 0x0F; // ECU's TP2.0 block size from the A1 reply (tp20OpenChannel)
 // ---- Fault codes - read / clear for every generation we know how to talk to ----
 
 volatile uint8_t dtcState = DTC_IDLE;
@@ -628,6 +629,11 @@ static bool tp20OpenChannel(uint32_t &testerTxId, uint32_t &ecuTxId, uint32_t ti
     if (!tp20RecvId(ecuTxId, pr, millis() + 500)) return false;
     if (pr.data_length_code < 1 || (pr.data[0] & 0xF0) != 0xA0) return false; // 0xA1 = param ack
 
+    // A1 byte 1 = the ECU's block size: how many frames we may send before one must ask for an ACK.
+    // Missing / 0 / over 15 -> 15 (asking for an ACK early is always allowed, late is not).
+    const uint8_t bs = (pr.data_length_code >= 2) ? pr.data[1] : 0x0F;
+    kwpTp20TxBlockSize = (bs == 0 || bs > 0x0F) ? 0x0F : bs;
+
     return true;
 }
 
@@ -641,11 +647,27 @@ static bool tp20OpenChannel(uint32_t &testerTxId, uint32_t &ecuTxId, uint32_t ti
 //   first frame  [0x2|seq][len_hi][len_lo][5 bytes]   0x2 = more frames follow, no ACK wanted
 //   middle       [0x2|seq][7 bytes]
 //   last frame   [0x1|seq][1..7 bytes]                0x1 = last frame, ACK wanted
-// A request of 5 bytes or fewer is one 0x1 frame, exactly as before. Up to 5 + 14 x 7 = 103 bytes =
-// 15 frames = the block size both sides agree in A0 / A1 (0x0F), so no ACK is due mid-telegram.
-// Until 11.00.17 this function refused anything over 5 bytes, so the Gen2 key "27 04 K3 K2 K1 K0"
-// (6 bytes) was never sent: the level-3 login added in V11.00.10 could not work.
-static constexpr uint8_t KWP_TP20_MAX_REQUEST = 103;
+// A request of 5 bytes or fewer is one 0x1 frame, exactly as before. The Gen2 key "27 04 K3 K2 K1 K0"
+// is two frames: 2s 00 06 27 04 K3 K2 K1, then 1s K0.
+// When the ECU's block size (A1 byte 1, kwpTp20TxBlockSize) is reached before the last frame, that
+// frame goes out as 0x0|seq (more follow, ACK wanted) and we wait for B(seq+1) before sending on.
+// Until 11.00.17 this function refused anything over 5 bytes, so the Gen2 key was never sent: the
+// level-3 login added in V11.00.10 could not work.
+static constexpr uint8_t KWP_TP20_MAX_REQUEST = 64; // = 10 frames; longest real request today is 6 bytes
+
+// Wait for the ECU's ACK B(expectSeq) in the middle of a telegram we are sending. A 9x (receiver
+// not ready) means "wait": the ECU sends the B when it can take more.
+static bool tp20WaitTxAck(uint32_t ecuTxId, uint8_t expectSeq, uint32_t deadlineMs)
+{
+    while ((int32_t)(deadlineMs - millis()) > 0)
+    {
+        twai_message_t f{};
+        if (!tp20RecvId(ecuTxId, f, deadlineMs)) return false;
+        if (f.data_length_code == 0) continue;
+        if ((f.data[0] >> 4) == 0x0B && (f.data[0] & 0x0F) == (expectSeq & 0x0F)) return true;
+    }
+    return false;
+}
 
 static uint8_t kwpTp20Transact(uint32_t testerTxId, uint32_t ecuTxId, const uint8_t *req,
                                uint8_t reqLen, uint8_t &txSeq, uint8_t *out, uint8_t outCap,
@@ -657,7 +679,9 @@ static uint8_t kwpTp20Transact(uint32_t testerTxId, uint32_t ecuTxId, const uint
         return 0;
     }
 
+    const uint8_t blockSize = (kwpTp20TxBlockSize == 0 || kwpTp20TxBlockSize > 0x0F) ? 0x0F : kwpTp20TxBlockSize;
     uint8_t sent = 0;
+    uint8_t inBlock = 0; // frames sent since the last ACK
     while (sent < reqLen)
     {
         uint8_t frame[8];
@@ -675,10 +699,20 @@ static uint8_t kwpTp20Transact(uint32_t testerTxId, uint32_t ecuTxId, const uint
         sent = (uint8_t)(sent + chunk);
 
         const bool last = (sent >= reqLen);
-        frame[0] = (uint8_t)((last ? 0x10 : 0x20) | (txSeq & 0x0F));
+        const bool ackNow = !last && (++inBlock >= blockSize); // block full: ask for an ACK mid-telegram
+        frame[0] = (uint8_t)((last ? 0x10 : (ackNow ? 0x00 : 0x20)) | (txSeq & 0x0F));
         if (!tp20SendRaw(testerTxId, frame, len)) return 0;
         txSeq = (uint8_t)((txSeq + 1) & 0x0F);
-        if (!last) vTaskDelay(pdMS_TO_TICKS(10)); // the unit spaces its own frames ~10 ms (1K0 capture, A1 T3 = 0x4A)
+        if (ackNow)
+        {
+            if (!tp20WaitTxAck(ecuTxId, txSeq, millis() + timeoutMs))
+            {
+                DEBUG("KWP TP2.0 - no ACK B%X mid-request (%u of %u bytes sent)", (unsigned)txSeq, (unsigned)sent, (unsigned)reqLen);
+                return 0;
+            }
+            inBlock = 0;
+        }
+        else if (!last) vTaskDelay(pdMS_TO_TICKS(10)); // the unit spaces its own frames ~10 ms (1K0 capture, A1 T3 = 0x4A)
     }
 
     const uint8_t expectAck = txSeq; // ACK carries the sequence after the last frame sent
