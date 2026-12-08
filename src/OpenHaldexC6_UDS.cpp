@@ -43,6 +43,8 @@ enum
 // temperature"; bench 10-13 degC in a cold garage) -> the Haldex temperature tile.
 // [KM -][WEB vtl/volvo-ddd][bench P3][REA: S60R diag handlers FUN_01f122 / 01f17a not decoded for the A6
 // local IDs - no OEM code for this value; gen 3 / 21 use it untested]
+// [VE HaldexController v1.3.22 / v1.4.0: the same request `CD 1A A6 00 02 01` for its Volvo protocols 21 / 22 (P1) / 3 / 41,
+// temperature = reply b5 when b4 = 2 - matches ours. V11.00.18: gen 31 (P1) uses it too, untested]
 static uint32_t volvoDiagLastPollMs = 0;
 static uint32_t volvoDiagLastGoodMs = 0;
 
@@ -310,6 +312,9 @@ static uint8_t dtcProtoFor(uint8_t gen)
     case GEN_VOLVO_P2_GEN3:
     case GEN_VOLVO_P2_GEN2:
     case GEN_VOLVO_GEN4:
+    case GEN_VOLVO_P1: // V11.00.18 (2026-12-03): VE HaldexController sends its D2 request (module 0x1A) to the P1 too
+                       // (its protocol 22 = our 31: same 0x1BE0493C heartbeat, reply 0x1960000A). UNTESTED on a P1 -
+                       // module 0x1A and the reply ID (0x01204001 / 0x01004001 / 0x00404001 all accepted) are [INF]
         return DTC_PROTO_VOLVO_D2;
     case GEN_FORD_KUGA:
         return DTC_PROTO_FORD_KWP;
@@ -1186,11 +1191,13 @@ bool UDS::diagnosticSessionControl(uint32_t requestId,
 //                         0x19 02 <mask> read, 0x14 FF FF FF clear
 //   KWP2000 over TP2.0    gens 2 / 4 (PQ 7H0 / 1K0, 0BR): 0x18 02 FF 00 read,
 //                         0x14 FF 00 clear, VAG 5-digit codes
-//   Volvo D2 over CAN     gens 3 / 21 / 43 (P2 DEM, P3 Gen4), module 0x1A:
-//                         AE 11 read, AF 11 clear (bench-proven on the P3 unit)
+//   Volvo D2 over CAN     gens 3 / 21 / 43 (P2 DEM, P3 Gen4) and 31 (P1, V11.00.18, untested), module 0x1A:
+//                         AE 11 read, AF 11 clear (bench-proven on the P3 unit); replies on 0x01204001 /
+//                         0x01004001 / 0x00404001 (the last two from VE HaldexController, V11.00.18)
 //   Ford KWP2000 on CAN   gen 45 (Kuga), 0x761 -> 0x769 ISO-TP: 0x18 00 FF 00 read (2-byte SAE
 //                         codes + status), 0x14 FF 00 clear (bench-proven 2026-11-19, V11.00.9)
-// Gen 1 is K-line only. 41 / 42 / 31 / 44 / 53: diagnostic address not known yet.
+//   (53 Volvo SPC and 46 Land Rover are under UDS above.)
+// Gen 1 is K-line only. 41 / 42 / 44: diagnostic address not known yet.
 // ===========================================================================
 
 const char *dtcProtocolForGeneration(uint8_t gen)
@@ -1514,6 +1521,8 @@ static bool dtcRunKwp(uint8_t action)
 // reply MO01 0x01204001. Headers F7 / EF on the same ID are a TEST-COMMAND channel that can force the clutch
 // setpoint - never send them; our 0xC8+n headers never match. Gen 21: the reply ID is NOT known (facelift
 // value assumed); gen 43: no P3 dump, IDs [bench]]
+// V11.00.18: the HDX tap also passes 0x01004001 / 0x00404001 while we wait on 0x01204001 (VE HaldexController
+// accepts all three) - for gen 21 / 31. Frames from one module only: the reply is still checked for module 0x1A.
 static int dtcVolvoD2(uint8_t service, uint8_t param, uint8_t *out, size_t cap, size_t &n)
 {
     n = 0;
@@ -1598,7 +1607,9 @@ static bool dtcRunVolvoD2(uint8_t action)
                 if (code == 0x0000) continue; // (the DEM never pads - dtc_check_volvo #3 - kept as a harmless guard)
                 char text[14];
                 snprintf(text, sizeof(text), "AWD-%04X", code);
-                dtcAdd(text, volvoG4DtcNote(code));
+                // V11.00.18: the notes are what the P3 bench taught us - only shown on gen 43 (a P1 / P2 code
+                // with the same number would get a P3 explanation)
+                dtcAdd(text, haldexGeneration == GEN_VOLVO_GEN4 ? volvoG4DtcNote(code) : "");
             }
         }
     }

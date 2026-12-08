@@ -1551,17 +1551,11 @@ bool stockEffective()
 // Are our frames going to the Haldex right now?
 bool ownFramesActive()
 {
-  if (analyzerMode)
-  {
-    return false; // passive bridge
-  }
+  // 2026-12-08: SavvyCAN logging (analyzerMode / analyzerSerial) no longer stops our
+  // frames - it used to, so every logged "50:50" was really Stock passthrough.
   if (isStandalone)
   {
     return true; // standalone: our frames are the bus
-  }
-  if (analyzerSerial)
-  {
-    return false; // serial analyzer in normal mode forwards every car frame untouched (can.cpp)
   }
   if (frameEditGenIdx(haldexGeneration) < 0)
   {

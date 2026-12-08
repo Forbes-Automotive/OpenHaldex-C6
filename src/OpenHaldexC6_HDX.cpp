@@ -1030,8 +1030,12 @@ static bool hdxTapDiagnosticReply(const twai_message_t &m)
   }
 
   // /api/uds/read tap (Bus 1 reads): copy, the frame still forwards below.
+  // V11.00.18: a Volvo D2 read (reply ID 0x01204001) also takes the two other D2 reply IDs VE HaldexController
+  // listens on (VOLVO_D2_RESPONSE_ALT1/2_ID, canID.h) - the pre-facelift / P1 units may answer there.
+  const bool volvoD2Alt = (udsWebRespId == VOLVO_G4_DIAG_RESPONSE_ID) && m.extd &&
+                          (m.identifier == VOLVO_D2_RESPONSE_ALT1_ID || m.identifier == VOLVO_D2_RESPONSE_ALT2_ID);
   if (udsWebRespId != 0 && udsWebBus == 1 && udsWebRxQueue != nullptr &&
-      m.identifier == udsWebRespId)
+      (m.identifier == udsWebRespId || volvoD2Alt))
   {
     if (xQueueSend(udsWebRxQueue, &m, 0) != pdTRUE)
     {
@@ -1093,17 +1097,17 @@ void parseCANHdx(void *arg)
       ++lpHaldexFrameCount;
       hdxRxCensus(rxMessageHdx);
 
-      // Analyzer mode: queue for GVRET/SLCAN and forward untouched, skipping control logic.
+      // Analyzer mode: queue for GVRET/SLCAN, then decode as normal (2026-12-08: the
+      // engagement readout used to freeze while logging).
       if (analyzerMode || analyzerSerial)
       {
         analyzerQueueFrame(rxMessageHdx, 1);
-        canTransmit(twaiBus0, &rxMessageHdx);
-        continue;
       }
 
       hdxDecodeFeedback(rxMessageHdx); // engagement % + health flags for the active generation
 
-      if (!hdxTapDiagnosticReply(rxMessageHdx))
+      const bool labOwned = labMonTap(rxMessageHdx, 1); // serial-lab MON (bench host diagnostics)
+      if (!hdxTapDiagnosticReply(rxMessageHdx) && !labOwned)
       {
         canTransmit(twaiBus0, &rxMessageHdx);
       }

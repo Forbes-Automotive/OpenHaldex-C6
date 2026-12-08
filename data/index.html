@@ -471,74 +471,15 @@
                 <p class="hint" id="genLandRoverHint" style="display:none;">Land Rover (Freelander 2 BH52 / Evoque BJ32) is untested: no car log yet, built from the Haldex unit's own firmware. One setting covers both cars. Lock is sent as the DSC's direct torque request; engagement shows the torque the unit commands (not measured).</p>
             </section>
 
-            <!-- V11.00.1: Volvo P1 standalone - how the lock is shown to the AWD module.
+            <!-- Volvo P1 (gen 31): what we send and what the AWD module answers. The five lock
+                 settings were removed 2026-12-08 - 100 % = a logged full-lock state.
                  Shown only for generation 31 (updateVolvoSaabHint in app.js). -->
             <section class="card" id="volvoP1Card" style="display:none;">
                 <h2>Volvo P1 Lock Inputs</h2>
-                <p class="hint">Stock passes the car's frames through untouched. Every other mode (50:50, 60:40,
-                    75:25, FWD, Expert, Learn Haldex) asks for a lock %, and this card sets how that lock % is shown to
-                    the module: engine torque, rpm and a road speed that is never 0, so it responds with the ignition on,
-                    standing still. In normal mode the rest of the car's frames still go through; in Standalone the
-                    controller plays the whole car.</p>
-
-                <div class="cal-row">
-                    <div class="cal-row-head">
-                        <span class="toggle-label">Lock Source</span>
-                    </div>
-                    <select id="volvoP1LockSource" class="input-select">
-                        <option value="0">Engine torque (recommended)</option>
-                        <option value="1">Wheel slip</option>
-                        <option value="2">Both together</option>
-                    </select>
-                </div>
-                <p class="hint">Engine torque: torque and pedal rise with the lock, like a full-throttle pull - in
-                    the logs the module follows torque almost one-for-one. Wheel slip: the front wheels run faster than
-                    the rears, like wheelspin, which sent it to full lock in the logs.</p>
-
-                <div class="cal-row">
-                    <div class="cal-row-head">
-                        <span class="toggle-label">Road Speed</span>
-                        <span class="cal-row-value"><span id="volvoP1RoadSpeedValue">30</span> km/h</span>
-                    </div>
-                    <input type="range" id="volvoP1RoadSpeedRange" min="5" max="120" step="5" value="30" class="slider cal-slider">
-                </div>
-                <p class="hint">The speed sent on the rear wheels and the road speed. The module doesn't lock while stopped.</p>
-
-                <div class="cal-row">
-                    <div class="cal-row-head">
-                        <span class="toggle-label">Gear</span>
-                    </div>
-                    <select id="volvoP1Gear" class="input-select">
-                        <option value="1">1st (117 rpm per km/h)</option>
-                        <option value="2">2nd (66 rpm per km/h, recommended)</option>
-                        <option value="3">3rd (44 rpm per km/h)</option>
-                    </select>
-                </div>
-                <p class="hint">The engine rpm sent is the road speed in this gear, so the two always match a real gear
-                    (ratios measured from the V50 logs). 30 km/h in 2nd is about 2,000 rpm.</p>
-
-                <div class="cal-row">
-                    <div class="cal-row-head">
-                        <span class="toggle-label">Torque at 100 %</span>
-                        <span class="cal-row-value"><span id="volvoP1TorqueFullValue">600</span></span>
-                    </div>
-                    <input type="range" id="volvoP1TorqueFullRange" min="0" max="1000" step="25" value="600" class="slider cal-slider">
-                </div>
-                <p class="hint">Engine torque counts sent at full lock (0 at 0 %). About 600 reached full lock in the logs.</p>
-
-                <div class="cal-row">
-                    <div class="cal-row-head">
-                        <span class="toggle-label">Front Wheel Slip at 100 %</span>
-                        <span class="cal-row-value"><span id="volvoP1SlipFullValue">10</span> km/h</span>
-                    </div>
-                    <input type="range" id="volvoP1SlipFullRange" min="0" max="40" step="1" value="10" class="slider cal-slider">
-                </div>
-                <p class="hint">How much faster the front wheels run at full lock, when Lock Source uses wheel slip.</p>
-
-                <div class="button-row">
-                    <button class="btn" id="volvoP1ResetBtn" type="button">Reset to Defaults</button>
-                </div>
-
+                <p class="hint">Stock passes the car's frames through untouched. Every other mode asks for a lock %,
+                    shown to the module as the car's own frames from a real full-lock (540) reading: engine torque and
+                    pedal rise with the lock %, engine at 4,500 rpm and the wheels at 39 km/h, so it answers with the
+                    ignition on, standing still, engine off.</p>
                 <p class="hint" id="volvoP1Live">Live: --</p>
             </section>
 
