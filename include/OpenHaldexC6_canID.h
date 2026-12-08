@@ -334,8 +334,11 @@
 #define VOLVO_P2G3_11220028_ID 0x11220028 // 60 ms in the log (we send every 50 ms), 23 60 0F 3C 01 00 35 2E [KM -][REA s0B b3[1:0]:b4 nr - not read (#70)]
 #define VOLVO_P2G3_11420006_ID 0x11420006 // 120 ms in the log (we send every 100 ms), 00 00 00 0F 00 00 C0 00 [KM -][REA s11 b6[1:0]:b7 / s12 b6 bits 2-3 nr - not read (#70)]
 // 0x01A2402A is also in the DEM's table but is NOT on the bus in the 500k S60
-// log, so its content is unknown and it is not sent (V11 TODO (bench)).
-#define VOLVO_P2G3_1A2402A_ID 0x01A2402A // not sent - content unknown [KM -][REA s15 b6[6:0]:b7 15-bit, s16 b6 bit 7, s17 b2 bits 1-2 (mon); the only masked MO (#15)]
+// log. V11.00.18 (2026-12-03): sent every 100 ms with bytes from a car capture - gen 3 only, not gen 43 (the P3
+// bench never needed it). One byte changed from the capture: b2 0xE2 -> 0xE0. s17 (b2 bits 1-2) is the qualifier of
+// s15 / s16 and the S60R wants it = 0 (signal-error entries 14 / 15 "qual 0x17 expect 0", FUN_02f568 compares and
+// writes state 3 on a mismatch); 0xE2 gives 1.
+#define VOLVO_P2G3_1A2402A_ID 0x01A2402A // 100 ms, 00 1D E0 07 80 00 80 00 [KM -][REA s15 b6[6:0]:b7 15-bit = 0, s16 b6 bit 7 = 1, s17 b2 bits 1-2 = 0 (mon only, no lock reaction - lockfix_volvo_p2_lever §5); the only masked MO (#15)][car capture, b2 adjusted; rate INF]
 
 // Volvo Gen4 (P3) - 500 kbit/s, 29-bit. V11.00.5 from the 2026-11-07 bench session
 // on a real unit (31219215 AA / software 31219186 AE,
@@ -487,6 +490,11 @@
 #define VOLVO_G4_DIAG_REQUEST_ID  0x000FFFFE
 #define VOLVO_G4_DIAG_RESPONSE_ID 0x01204001
 #define VOLVO_G4_DIAG_MODULE      0x1A
+// V11.00.18 (2026-12-03): two more D2 reply IDs, accepted next to 0x01204001 for every D2 generation (3 / 21 / 43 / 31).
+// Which unit answers on which ID is not known - [INF]: the pre-facelift (21) and P1 (31) units, whose reply IDs we
+// never knew. Replies are still matched on the module byte 0x1A, so another module answering on these IDs is ignored.
+#define VOLVO_D2_RESPONSE_ALT1_ID 0x01004001
+#define VOLVO_D2_RESPONSE_ALT2_ID 0x00404001
 
 // Volvo Gen5 "SPC" Haldex 31380867 (generation 53, V11.00.0) - 11-bit IDs, 500 kbit/s
 // assumed (OEM code: spec_ppc_volvo_spc_bmw.md, Volvo part). A different unit and
@@ -570,20 +578,9 @@
 #define VOLVO_P1_1BA0493C_ID      0x1BA0493C // 250 ms: 20 pages (b0 = 1-20), each with its own steady data
 #define VOLVO_P1_NETWORK_ID       0x1BE0493C // 250 ms: pages by b0 - 01 = heartbeat + clock, 02 = status, 05, 10-12 = VIN (not sent)
 #define VOLVO_P1_HALDEX_ID        0x1960000A // 20 ms, from the AWD module: b6 bits 0-1 + b7 = engagement (10-bit), b5 = status
-// Standalone: how the lock % is shown to the module is chosen on the Settings page
-// (Volvo P1 Standalone card: Lock Source, Road Speed, Gear, Torque at 100 %, Front
-// Wheel Slip at 100 % - saved settings, see volvoP1* in defs.h). In the logs the module
-// follows engine torque almost 1:1 (about 1 count of engagement per count of
-// torque, 100-400 ms behind) and goes to full on big front wheelspin. It never
-// locked while stopped, so the road speed is never 0.
-// Engine rpm = Road Speed x the Gear setting's ratio, so rpm and road speed always
-// match a real gear (a made-up pair looks like a slipping clutch). Ratios are rpm
-// per km/h, measured from the V50 logs under load (25 Oct 2026 histogram of every
-// frame above 8 km/h): three clean peaks. 4th and up were never logged (87 km/h max).
-#define VOLVO_P1_RPM_PER_KMH_GEAR1 117 // ** CAN CHANGE THIS ** 1st gear, rpm per km/h (logs: 116-118)
-#define VOLVO_P1_RPM_PER_KMH_GEAR2 66  // ** CAN CHANGE THIS ** 2nd gear, rpm per km/h (logs: 65-66; 30 km/h = ~2000 rpm, as in Drive.csv at 56.9 s)
-#define VOLVO_P1_RPM_PER_KMH_GEAR3 44  // ** CAN CHANGE THIS ** 3rd gear, rpm per km/h (logs: 43-44)
-#define VOLVO_P1_RPM_MAX 6500          // ** CAN CHANGE THIS ** rpm never sent higher than this (the pull log topped out at ~5,600)
+// Lock inputs (2026-12-08): the frames of a real 540 reading (Pull-from-standstill.csv
+// -47.11 s) - torque / pedal scale 0 -> logged with the lock %, rpm 4499 and the
+// wheels / road speed (38.7-39.1 km/h) stay at that state. VOLVO_P1_FULL_* in defs.h.
 #define VOLVO_P1_STEER_DEG_PER_COUNT 0.25f // 0x02804026 steering, degrees per count - ESTIMATE (display only): the logs top out at +-1,740 counts (drift / steering logs), 0.25 puts that at ~435 deg, about full lock on a V50. Check with a parked full lock each way
 #define VOLVO_P1_STEER_CHECK_BASE 0x02 // 0x0340412E byte 3 = this - (byte 0 nibbles swapped + byte 1 bit 7 + bytes 4-7), with byte 0 bit 6 clear (0x04 when set). Fits all 26,820 logged frames
 #define VOLVO_P1_LEARN_SETTLE_MS 600  // ** CAN CHANGE THIS ** Learn: wait this long at each step (engagement trails torque by 100-400 ms in the logs; other generations use 400)

@@ -24,6 +24,9 @@ static uint32_t lpLastHaldexSnap     = 0;
 static uint32_t lpChassisFps         = 0;
 static uint32_t lpHaldexFps          = 0;
 
+// Bench self-test (button held at power-up): owns the LED and keeps low power off.
+static volatile bool bootSelfTestActive = false;
+
 static uint32_t sleepCalSum          = 0; // chassis fps summed over the current window
 static uint16_t sleepCalSecs         = 0; // seconds in the current window
 
@@ -295,10 +298,6 @@ void setControllerDisabled(bool disabled)
     state.mode = MODE_STOCK;
     lastMode = 0;
   }
-  if (!disableController && analyzerMode)
-  {
-    setAnalyzerMode(false);
-  }
 }
 
 void modeChangeExt(void)
@@ -352,6 +351,103 @@ void setupButtons()
   btnModeExt.bind(Event_KeyPress, 0, &modeChangeExt);         // short press: cycle mode (external button)
   btnModeExt.bind(Event_LongKeyPress, 0, &modeChangeExtLong); // long press: force mode (external button)
   btnModeExt.bind(Event_KeyUp, 0, &modeChangeExtLongOff);     // released: stop forcing
+}
+
+// ---- Bench self-test (button held at power-up) ---------------------------------
+// For bench-testing boards without joining the WiFi. Hold the onboard mode
+// button while powering up:
+//   1. the LED shows red, green, blue, pink, cyan, white at full brightness
+//      (every channel lit on its own, whatever the saved LED brightness is);
+//   2. let go of the button (the LED stays off until you do);
+//   3. with CHS and HDX wired together, the CAN loop test runs once a second:
+//      fast green blink = both directions got through, solid red = they didn't.
+//      It follows the wiring live (unplug the link and it goes red) until the
+//      next power-up. Everything else starts as normal; the LED just stays the
+//      test's until then, and low power is held off so the transceivers stay on.
+// The button pin is read here before setupButtons(): InterruptButton configures
+// the pin on its first bind(), and if it started with the button down, the
+// release would count as a short press and change the mode. So this waits for
+// the release first.
+
+bool bootSelfTestCheck()
+{
+  pinMode(gpioMode, INPUT_PULLDOWN); // pressed = HIGH; InterruptButton sets the same pull-down on bind()
+  delay(5);
+  for (uint8_t i = 0; i < 10; i++) // held for 100 ms solid: not a glitch at power-up
+  {
+    if (digitalRead(gpioMode) != HIGH)
+      return false;
+    delay(10);
+  }
+
+  DEBUG("Self-test: mode button held at power-up - LED colour cycle, then CAN loop test");
+
+  static const uint8_t colours[][3] = {
+      {255, 0, 0},    // red
+      {0, 255, 0},    // green
+      {0, 0, 255},    // blue
+      {255, 16, 240}, // neon pink (mode 3)
+      {0, 255, 255},  // cyan
+      {255, 255, 255} // white
+  };
+  for (const auto &c : colours)
+  {
+    strip.setLedColorData(ledChannel, c[0], c[1], c[2]);
+    strip.show();
+    delay(500);
+  }
+  strip.setLedColorData(ledChannel, 0, 0, 0);
+  strip.show();
+
+  // Wait for the release (see above). 10 s cap so a stuck button can't hang the boot.
+  const uint32_t waitStart = millis();
+  uint8_t releasedReads = 0;
+  while (releasedReads < 5 && (millis() - waitStart) < 10000UL)
+  {
+    releasedReads = (digitalRead(gpioMode) == HIGH) ? 0 : releasedReads + 1;
+    delay(10);
+  }
+  return true;
+}
+
+static void bootSelfTestTask(void *arg)
+{
+  const uint8_t both = LOOP_CHS_TO_HDX | LOOP_HDX_TO_CHS;
+  bool pass = false;
+  bool started = false;
+  uint8_t step = 0; // 100 ms steps: test sent at 0, read at 3, repeats every 10 (1 s)
+  while (1)
+  {
+    if (step == 0)
+    {
+      started = canLoopTestStart(); // refuses only on a moving car
+    }
+    else if (step == 3) // two 8-byte frames take well under 1 ms - 300 ms is plenty
+    {
+      const uint8_t seen = canLoopTestSeen();
+      const bool nowPass = started && (seen & both) == both;
+      if (nowPass != pass)
+        DEBUG("Self-test: CAN loop %s (seen bits 0x%02X)", nowPass ? "PASS" : "FAIL", (unsigned)seen);
+      pass = nowPass;
+    }
+
+    if (pass && (step & 1))
+      strip.setLedColorData(ledChannel, 0, 0, 0);
+    else if (pass)
+      strip.setLedColorData(ledChannel, 0, 255, 0); // fast green blink (5 Hz) = loop OK
+    else
+      strip.setLedColorData(ledChannel, 255, 0, 0); // solid red = loop failed / not wired
+    strip.show();
+
+    step = (step + 1) % 10;
+    vTaskDelay(pdMS_TO_TICKS(100));
+  }
+}
+
+void bootSelfTestStart()
+{
+  bootSelfTestActive = true; // updateTriggers stops writing the mode colour and stays out of low power
+  xTaskCreate(bootSelfTestTask, "bootSelfTest", 3072, NULL, 3, NULL);
 }
 
 // ---- Main code -----------------------------------------------------------------
@@ -462,7 +558,7 @@ void updateTriggers(void *arg)
         // canSleepEnabled is the UI toggle: it used to gate only the CPU
         // frequency scaling in main.cpp, never this WiFi shutdown, so turning
         // it off did nothing visible (PR #39 fix).
-        if (canSleepEnabled && noClients && !canActive && !benchHold && !sleepCalHold)
+        if (canSleepEnabled && noClients && !canActive && !benchHold && !sleepCalHold && !bootSelfTestActive) // self-test: loop frames aren't counted as traffic
         {
           if (lpNoClientsSince == 0)
             lpNoClientsSince = now;
@@ -534,14 +630,8 @@ void updateTriggers(void *arg)
       }
     }
 
-    // Analyzer mode: keep buttons + CAN recovery, but skip brake/handbrake IO outputs.
-    if (analyzerMode)
-    {
-      canBusRecovery();
-
-      vTaskDelay(updateTriggersRefresh / portTICK_PERIOD_MS);
-      continue;
-    }
+    // 2026-12-08: analyzer mode no longer skips the brake / handbrake outputs -
+    // the controller runs as normal while logging.
 
     btnMode.processSyncEvents();     // Only required if using sync events
     btnModeExt.processSyncEvents(); // Only required if using sync events
@@ -576,7 +666,7 @@ void updateTriggers(void *arg)
     // Poll both controllers and drive the bus-off recovery state machine.
     canBusRecovery();
 
-    if (!lowPowerMode)
+    if (!lowPowerMode && !bootSelfTestActive) // self-test owns the LED until the next power-up
     {
       switch (state.mode)
       {

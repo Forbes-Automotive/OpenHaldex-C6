@@ -205,16 +205,6 @@ static int noteUnlisted(const twai_message_t &f)
   return n;
 }
 
-// Helper for analyzer pass-through: forward a frame exactly as received.
-static void transmitFrameCopy(twai_handle_t bus, const twai_message_t &src, twai_message_t &scratch)
-{
-  scratch = src;
-  scratch.extd = src.extd;
-  scratch.rtr = src.rtr;
-  scratch.data_length_code = src.data_length_code;
-  canTransmit(bus, &scratch);
-}
-
 // Per-corner slip from wheelSpeedRaw [FL, FR, RL, RR] (ESP_19 units). Steering is
 // fed only while fresh, else 0 (straight), so it falls back to plain relative slip
 // rather than mis-compensating on a stale angle. V11.00.12: shared by ESP_19 (MQB)
@@ -1608,6 +1598,7 @@ void parseCANChs(void *arg)
         continue; // CAN loop test frame (V11.00.12): not car traffic
       }
       chsRxCensus(rxMessageChs); // V11.00.12: CAN Test card - what Bus 0 is receiving
+      (void)labMonTap(rxMessageChs, 0); // serial-lab MON copy (bench) - Bus 0 still forwards as normal
       uint32_t chassisNowMs = millis();
       if (chassisNowMs == 0)
       {
@@ -1652,12 +1643,12 @@ void parseCANChs(void *arg)
         }
       }
 
-      // Analyzer mode: queue for GVRET/SLCAN and forward untouched, skipping control logic.
+      // Analyzer mode: queue for GVRET/SLCAN, then carry on as normal (2026-12-08:
+      // it used to forward untouched and skip the control logic, so every logged
+      // mode test was Stock).
       if (analyzerMode || analyzerSerial)
       {
         analyzerQueueFrame(rxMessageChs, 0);
-        transmitFrameCopy(twaiBus1, rxMessageChs, txMessageHdx);
-        continue;
       }
 
       // OpenHaldex supplier-specific UDS responders (lock / slip DIDs, mode write)

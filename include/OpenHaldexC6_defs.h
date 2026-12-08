@@ -438,7 +438,12 @@ extern volatile uint8_t gen2UnitType; // 0 = not known yet, 1 = 7H0 (its 0x2C0 i
 #define VOLVO_G4_FEEDBACK_FULL 255 // byte 6 at full lock on the bench unit [BENCH][no OEM code; the S60R tops out at 135]
 
 // ----- Volvo P1 S40 / V50 (31) - request via the faked pedal / torque inputs
-#define VOLVO_P1_REQUEST_PEDAL_FULL 231       // ** CAN CHANGE THIS ** pedal byte at 100 % lock (full throttle in the pull log; 0 at 0 %)
+// 100 % = the inputs of a real 540 (full) reading: Pull-from-standstill.csv at -47.11 s, no wheelspin,
+// every input frame caught (2026-12-08). 0x0300410E = 9A 0F B8 51 AA 2F F7 B8. Nothing above what the car sent.
+#define VOLVO_P1_FULL_TORQUE_A 527 // 0x0300410E byte 0 bits 0-3 + byte 1, counts above 2048 (logged max 527)
+#define VOLVO_P1_FULL_TORQUE_B 559 // 0x0300410E byte 4 bits 0-3 + byte 5, counts above 2048 (logged max 559)
+#define VOLVO_P1_FULL_PEDAL 184    // 0x0300410E byte 7, raw 0-255 (full throttle logs 231-252; 184 at this 540)
+#define VOLVO_P1_FULL_RPM 4499     // 0x0090411E, 1 rpm/count - 1st gear at 38.9 km/h, fixed whatever the lock
 #define VOLVO_P1_FEEDBACK_FULL 540   // ** CAN CHANGE THIS ** engagement count shown as 100 % (the ceiling in the full pull and the wheelspin logs)
 
 // ----- Volvo SPC Gen5 (53) - 0x041 torque ceiling; feedback 0x126 setpoint
@@ -449,18 +454,10 @@ extern volatile uint8_t gen2UnitType; // 0 = not known yet, 1 = 7H0 (its 0x2C0 i
 #define SAAB_93_FEEDBACK_FULL 255  // 11-bit status >> 3 read 0-255 = 0-100 % [no OEM code]
 // =============================================================================
 
-// ===== Volvo P1 standalone lock (V11.00.1) =====
-// How the lock % is shown to the P1 AWD module in standalone. Set from the
-// Settings page (Volvo P1 Standalone card), saved, and in backups.
-#define VOLVO_P1_SOURCE_TORQUE 0 // engine torque + pedal rise with the lock (like a full-throttle pull - what the module follows in the logs)
-#define VOLVO_P1_SOURCE_SLIP 1   // front wheels run faster than the rears as the lock rises (like wheelspin)
-#define VOLVO_P1_SOURCE_BOTH 2   // both at once
-extern uint8_t volvoP1LockSource;   // setting: one of the three above (default torque)
-extern uint8_t volvoP1RoadSpeedKmh; // setting: road / rear wheel speed sent in standalone, km/h (default 30; the module never locked while stopped)
-extern uint8_t volvoP1Gear;         // setting: gear the engine rpm is worked out for, 1-3 (default 2: 30 km/h = ~2000 rpm)
-extern uint16_t volvoP1TorqueFull;  // setting: engine torque counts above zero sent at 100 % lock (default 600)
-extern uint8_t volvoP1SlipFullKmh;  // setting: how much faster the front wheels run at 100 % lock, km/h (default 10)
-// What standalone sent last and what came back - shown live on the settings card
+// ===== Volvo P1 lock inputs =====
+// 2026-12-08: the five P1 settings (Lock Source, Road Speed, Gear, Torque at 100 %,
+// Slip at 100 %) are gone - the lock inputs are a logged full-lock state (VOLVO_P1_FULL_*).
+// What we sent last and what came back - shown live on the Volvo P1 card
 extern uint16_t volvoP1SentTorque;      // engine torque counts above zero
 extern uint8_t volvoP1SentPedal;        // pedal byte, 0-255
 extern uint16_t volvoP1SentRpm;         // rpm

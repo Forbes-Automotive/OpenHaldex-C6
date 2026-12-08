@@ -3,8 +3,8 @@
 Record the car's CAN traffic through an OpenHaldex-C6 and compare phases.
 
 The controller's analyzer mode streams every frame it sees - bus 0 is the car
-side, bus 1 the Haldex side - over GVRET on TCP port 23, while still forwarding
-everything untouched. This tool drives that from a computer, so no SavvyCAN is
+side, bus 1 the Haldex side (its replies plus the frames the controller sends it) -
+over GVRET on TCP port 23. This tool drives that from a computer, so no SavvyCAN is
 needed, and records each step of a test as a labelled phase. `analyze` then
 lists what is on each bus, names every ID it can from the PQ DBC and the
 firmware's own ID list, and flags anything nobody accounts for.
@@ -20,10 +20,10 @@ automatically.
   python3 tools/can_capture.py --host 10.0.0.73 off             # analyzer off
   python3 tools/can_capture.py analyze --dbc vw_pq.dbc
 
-While analyzer mode is on the controller does NOT edit frames - the Haldex runs
-stock. `capture` turns it off again when it finishes unless --keep is given;
-`off` is there for when a run is interrupted. Do not drive with it left on and
-expect OpenHaldex control.
+Since firmware 11.00.18 the controller keeps running while analyzer mode is on
+(before, it forced Stock passthrough). For a stock capture put the controller in
+Stock first. `capture` turns analyzer mode off again when it finishes unless
+--keep is given; `off` is there for when a run is interrupted.
 """
 import argparse
 import csv
@@ -56,9 +56,9 @@ def api_get(host):
 
 
 def set_analyzer(host, on, controller_was_disabled=None):
-    """Turn analyzer mode on / off. The firmware disables the controller when the
-    analyzer goes ON and doesn't undo that when it goes off, so on the way off we
-    put Disable Controller back to what it was (controller_was_disabled)."""
+    """Turn analyzer mode on / off. Firmware before 11.00.18 disabled the controller
+    when the analyzer went ON and didn't undo it, so on the way off we put Disable
+    Controller back to what it was (controller_was_disabled)."""
     payload = {"analyzerMode": bool(on)}
     if not on and controller_was_disabled is not None:
         payload["disableController"] = bool(controller_was_disabled)
@@ -132,7 +132,7 @@ def cmd_capture(a):
 def cmd_off(a):
     print(f"analyzer on: {set_analyzer(a.host, False)}")
     if api_get(a.host).get("disableController"):
-        print("NOTE: the controller is still DISABLED (analyzer mode turned it off) - "
+        print("NOTE: the controller is DISABLED (firmware before 11.00.18 did this in analyzer mode) - "
               "switch Disable Controller off in the web UI if you want OpenHaldex control back")
 
 
