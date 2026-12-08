@@ -310,7 +310,7 @@ static void handle(const RxCmd &r)
       return; // a retry of the command just carried out - its OK stands
     result = OHX_R_STALE;
   }
-  else if (!espNowControl || analyzerMode)
+  else if (!espNowControl)
     result = OHX_R_DISABLED;
   else
   {

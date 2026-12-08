@@ -6,12 +6,14 @@
 // Analyzer mode: pure CAN pass-through plus a TCP interface for external tools.
 // - GVRET binary protocol for SavvyCAN
 // - SLCAN (Lawicel) text protocol for CANHacker
-// All Haldex control logic is bypassed elsewhere when analyzerMode == true.
+// 2026-12-08: the controller keeps running while logging - the log shows what the
+// Haldex really got (our frames are queued as bus 1 in standaloneTx()).
 
 // ### Analyzer mode (inline CAN bridge + SavvyCAN)
-// Adds a lightweight analyzer mode that turns the controller into a passive CAN bridge and exposes a TCP analyzer interface.
+// Adds a TCP analyzer interface (SavvyCAN / CANHacker) next to the normal bridge.
 
-// - Analyzer mode disables OpenHaldex control logic (no injected control frames).
+// - Since 2026-12-08 the control logic keeps running while logging; pick Stock or
+//   Controller Disabled for a passive capture.
 // - The bridge remains active, so the Haldex ECU still sits on the chassis bus.
 // - Works with SavvyCAN using GVRET over TCP (port 23).
 // - Optional Lawicel/SLCAN is supported for tools like CANHacker (limited to a single bus).
@@ -649,10 +651,10 @@ void setAnalyzerMode(bool enable) {
   analyzerMode = enable;
   if (analyzerMode) {
     analyzerSerial = false; // mutually exclusive with Serial mode
-    // Analyzer mode should not transmit control frames; force controller off.
-    if (!disableController) {
-      disableController = true;
-    }
+    // 2026-12-08: logging no longer switches the controller off. It used to force
+    // disableController (saved, and never cleared again), so every log of a mode
+    // was really Stock passthrough (Volvo P1 logs of 2026-11-29). For a passive
+    // capture pick Stock or Controller Disabled yourself.
   }
   if (!analyzerMode && analyzerQueue) {
     xQueueReset(analyzerQueue);
@@ -663,10 +665,7 @@ void setAnalyzerSerialMode(bool enable) {
   analyzerSerial = enable;
   if (analyzerSerial) {
     analyzerMode = false; // mutually exclusive with WiFi mode
-    // Serial analyzer also bypasses control frames.
-    if (!disableController) {
-      disableController = true;
-    }
+    // The controller keeps running while logging (see setAnalyzerMode).
   }
   if (!analyzerSerial && analyzerQueue) {
     xQueueReset(analyzerQueue);

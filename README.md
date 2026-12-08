@@ -177,11 +177,10 @@ Pick the car under **Settings → Haldex Generation**.
 - **The bus speed follows the generation.** Choosing (or leaving) the pre-facelift P2 switches both CAN buses to 250 kbit/s and restarts the controller.
 - **Early means unconfirmed.** The frames and lock bytes are a starting point that still needs checking on real cars.
 - **Volvo P3** works like the VAG cars: mode buttons, Expert, Learn, fault codes and the Haldex Warning card, with no fault codes or limp on the bench. Run **Learn Haldex** once after fitting. Still to do: a car test.
-- **Volvo P1** has its own **Volvo P1 Standalone** card under Settings (lock source, road speed, gear). On the first car test the module stayed awake but ignored the lock request; see `documents/VOLVO_P1_FINDINGS_2026-10-25.md`.
+- **Volvo P1**: every mode except Stock shows the module the car's own frames from a real full-lock (540) reading, with torque and pedal following the lock %, so it should lock with the ignition on, standing still. There are no settings; the **Volvo P1 Lock Inputs** card shows what is sent and the module's answer. Car test pending (the 2026-11-29 logs were stock: SavvyCAN logging used to switch the controller off).
 
 <p align="center">
   <img src="/Images/ui-volvo-saab.png" alt="Settings — Haldex Generation set to Volvo P2 (Pre-Facelift), showing the 250 kbit/s CAN bus note" width="300">
-  <img src="/Images/ui-volvo-p1.png" alt="Settings — Volvo P1 Standalone card: Lock Source, Road Speed, Gear, Torque at 100 %, Front Wheel Slip at 100 % and the live line" width="300">
 </p>
 
 Full details are in `documents/` (P3 bench notes: `VOLVO_GEN4_BENCH_2026-11-07.md`) and every frame is decoded in `include/OpenHaldexC6_canID.h`. **Want to help?** Log your car with [SavvyCAN](#can-sniffing-savvycan--gvret) and send it in.
@@ -448,7 +447,7 @@ If the Wi‑Fi interface becomes unresponsive:
 
 - Long‑press the `Mode` button to clear the WiFi password and restart the AP to an open state.
 
-> The Web UI is built on Forbes Automotive's shared dark theme (the same look used across the Can2Cluster, SpeedPulser, SpeedPulserPro, can2rpm, MQB Steering Wheel Controller and AirLift Controller firmware), so the interface and status conventions stay consistent across the whole product line. Current firmware version: **11.00.17** (beta, 2026-12-03), shown in the UI footer and at `/ota/info`. New in 11.00.17: Gen2 (7H0 / 1K0) live diagnostics - the level-3 login key is now actually sent (two TP2.0 frames), so the pump / valve groups 0x32 / 0x33 can show; the login never worked since 11.00.10 (not yet car-tested). New in 11.00.16: the Volvo P1 (S40 / V50) modes work in normal mode - 50:50 / 60:40 / 75:25 send the lock inputs (torque, rpm, road speed) so the module responds with the ignition on, standing still, Stock stays untouched passthrough, Follow Brake defaults on for the P1, and its steering angle is decoded (Steering Health no longer always "Unhealthy"). New in 11.00.15: every generation's lock path re-traced from its binary and fixed - Learn works in any mode with ignition only, full lock reads 100 % on every unit, the 0CQ wheel speeds no longer heat its temperature model (the lock fade / ramp change), the Kuga lock % is proportional, Gen4 lock % is a share of the clutch's capacity, the Volvo P2 / SPC frames are filled in (bench-check the units never benched). New in 11.00.14: Gen1 back to full lock (its essential frame blocks can no longer be switched off, and full lock reads 100% again), the learn table is cleared when the generation changes, vehicle geometry defaults per generation, a fuller config backup (every generation's frame edits, held-back IDs, learn table), full-screen charts that turn sideways with pinch zoom, and a cleaner one-line banner. The full change history is in [`include/OpenHaldexC6_ver.h`](include/OpenHaldexC6_ver.h).
+> The Web UI is built on Forbes Automotive's shared dark theme (the same look used across the Can2Cluster, SpeedPulser, SpeedPulserPro, can2rpm, MQB Steering Wheel Controller and AirLift Controller firmware), so the interface and status conventions stay consistent across the whole product line. Current firmware version: **11.00.17** (beta, 2026-12-03), shown in the UI footer and at `/ota/info`. Coming in 11.00.18 (not released yet, not tested on a unit): Volvo P1 (S40 / V50) fault codes and oil temperature over Volvo D2, Volvo diagnostic replies accepted on two more IDs (for the pre-facelift P2 and the P1), and the P2 facelift standalone frames now include 0x01A2402A. New in 11.00.17: Gen2 (7H0 / 1K0) live diagnostics - the level-3 login key is now actually sent (two TP2.0 frames), so the pump / valve groups 0x32 / 0x33 can show; the login never worked since 11.00.10 (not yet car-tested). New in 11.00.16: the Volvo P1 (S40 / V50) modes work in normal mode - 50:50 / 60:40 / 75:25 send the lock inputs (torque, rpm, road speed) so the module responds with the ignition on, standing still, Stock stays untouched passthrough, Follow Brake defaults on for the P1, and its steering angle is decoded (Steering Health no longer always "Unhealthy"). New in 11.00.15: every generation's lock path re-traced from its binary and fixed - Learn works in any mode with ignition only, full lock reads 100 % on every unit, the 0CQ wheel speeds no longer heat its temperature model (the lock fade / ramp change), the Kuga lock % is proportional, Gen4 lock % is a share of the clutch's capacity, the Volvo P2 / SPC frames are filled in (bench-check the units never benched). New in 11.00.14: Gen1 back to full lock (its essential frame blocks can no longer be switched off, and full lock reads 100% again), the learn table is cleared when the generation changes, vehicle geometry defaults per generation, a fuller config backup (every generation's frame edits, held-back IDs, learn table), full-screen charts that turn sideways with pinch zoom, and a cleaner one-line banner. The full change history is in [`include/OpenHaldexC6_ver.h`](include/OpenHaldexC6_ver.h).
 
 ---
 
@@ -863,7 +862,7 @@ Adding more functionality couldn't be easier - you just need to know the feature
 Enable **Analyzer Mode** in the setup menu to capture CAN frames.
 
 > [!WARNING]
-> Enabling Analyzer Mode disables active Haldex control and returns the device to OEM 'pass-through' behaviour.
+> Since 11.00.18 the controller keeps running while Analyzer Mode is on, and the frames it sends the Haldex are logged on bus 1 next to the Haldex's replies. For a stock capture, put it in Stock first. (Before 11.00.18, Analyzer Mode switched the controller off, so every log was stock whatever mode was picked.)
 
 ### SavvyCAN Connection
 
@@ -915,7 +914,7 @@ python tools/can_capture.py analyze --dbc vw_pq.dbc
 ```
 
 > [!WARNING]
-> While analyzer mode is on, frames are passed through untouched and the Haldex runs stock. If a capture is interrupted, run `python tools/can_capture.py --host 192.168.1.1 off`.
+> The controller keeps running during a capture (11.00.18 on) - pick Stock first for a stock capture. If a capture is interrupted, run `python tools/can_capture.py --host 192.168.1.1 off`.
 
 ---
 

@@ -60,6 +60,11 @@ static const uint8_t VOLVO_P2G3_C0402A_DATA[8] = {0x1E, 0xE4, 0x00, 0x00, 0x27, 
 static const uint8_t VOLVO_P2G3_10E24000_DATA[8] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}; // 0x10E24000 (all zero for the whole log)
 static const uint8_t VOLVO_P2G3_11220028_DATA[8] = {0x23, 0x60, 0x0F, 0x3C, 0x01, 0x00, 0x35, 0x2E}; // 0x11220028 (bytes 6-7 drift slowly in the log)
 static const uint8_t VOLVO_P2G3_11420006_DATA[8] = {0x00, 0x00, 0x00, 0x0F, 0x00, 0x00, 0xC0, 0x00}; // 0x11420006
+// V11.00.18 (2026-12-03): 0x01A2402A, the last frame in the DEM's table we never sent. Bytes = VE HaldexController's car
+// capture (its protocol-3 template @0x99878, never sent by VE) except b2: 0xE2 -> 0xE0 so the qualifier s17 (b2 bits 1-2)
+// reads 0, the value the S60R monitor expects [REA entries 14 / 15, FUN_02f568]. b0-1, b3-5 [-: no signal];
+// b6 bit 7 = s16 = 1, b6[6:0]:b7 = s15 = 0 [VE capture]. Monitor only - no lock reaction (lockfix_volvo_p2_lever §5).
+static const uint8_t VOLVO_P2G3_1A2402A_DATA[8] = {0x00, 0x1D, 0xE0, 0x07, 0x80, 0x00, 0x80, 0x00}; // 0x01A2402A
 
 static uint8_t volvoP2G3Counter42406C = 0; // 0x0042406C byte 0 bits 6-7: counts 0-3, one step per send (500k S60 log: 00 40 80 C0)
 static bool volvoP2G3Toggle = false;       // flips every 10 ms: 0x00224024 byte 0 bit 2 and 0x0080401E byte 0 (1E <-> 06)
@@ -113,9 +118,14 @@ static const uint8_t SAAB_93_160_BYTE3[4] = {0x00, 0xFF, 0xFE, 0xFD}; // protect
 // (documents/vehicle-logs/gen3/P1_V50_T5_AWD_DECODE.md, V50 + C30 traces); "steady" = most common logged value.
 // Steady values (Drive.csv, 56.9 s). Bytes that are worked out each send are
 // marked in the send functions below.
-static const uint8_t VOLVO_P1_0300410E_DATA[8] = {0x98, 0x8C, 0xB8, 0x17, 0xA8, 0x86, 0xF5, 0x23}; // torque / pedal / brake switch
-static const uint8_t VOLVO_P1_0090411E_DATA[8] = {0x42, 0x07, 0xE7, 0xD0, 0x9F, 0x00, 0x9C, 0x1D}; // rpm (2000 here)
-static const uint8_t VOLVO_P1_02104136_DATA[8] = {0xBB, 0x03, 0x3F, 0xFF, 0x24, 0xE0, 0x0B, 0xCD}; // vehicle speed in bytes 6-7
+// 2026-12-08: the torque, rpm, wheel and speed frames are the car's own at a 540 (full) reading -
+// Pull-from-standstill.csv -47.11 s, no wheelspin, every input frame caught. Was Drive.csv 56.9 s (30 km/h cruise).
+static const uint8_t VOLVO_P1_0300410E_DATA[8] = {0x9A, 0x0F, 0xB8, 0x51, 0xAA, 0x2F, 0xF7, 0xB8}; // torque 527 / 559, pedal 184 (bytes 0-1, 4-5, 7 rebuilt from the lock %)
+static const uint8_t VOLVO_P1_0090411E_DATA[8] = {0x42, 0x29, 0xF1, 0x93, 0x25, 0x00, 0x9C, 0x23}; // rpm 4499 (b2 bits 0-4 + b3)
+static const uint8_t VOLVO_P1_01C04026_DATA[8] = {0x8F, 0x21, 0x8F, 0x35, 0x8F, 0x3F, 0x8F, 0x48}; // wheels RL RR FL FR = 38.73 / 38.93 / 39.03 / 39.12 km/h
+static const uint8_t VOLVO_P1_02104136_DATA[8] = {0xBB, 0x08, 0x3F, 0xFF, 0x24, 0xE0, 0x0F, 0x35}; // vehicle speed 38.93 km/h in bytes 6-7
+#define VOLVO_P1_FULL_REAR_RAW 3883  // rear wheels, mean of RL / RR above, 0.01 km/h (pulse counters + live line)
+#define VOLVO_P1_FULL_FRONT_RAW 3907 // front wheels, mean of FL / FR above, 0.01 km/h
 static const uint8_t VOLVO_P1_02000026_DATA[8] = {0x7F, 0x34, 0x00, 0xFC, 0x52, 0x00, 0xE0, 0xEF}; // brake released, DSTC on
 static const uint8_t VOLVO_P1_0110483C_DATA[8] = {0x08, 0xE7, 0x22, 0x00, 0x44, 0x7A, 0xFD, 0x0F}; // handbrake off
 static const uint8_t VOLVO_P1_02804026_DATA[8] = {0xF8, 0x00, 0x78, 0x00, 0xF2, 0x24, 0xFD, 0xFF}; // steering + yaw set to straight (0x800)
@@ -764,64 +774,6 @@ static void volvoP1Copy(uint8_t data[8], const uint8_t steady[8])
   }
 }
 
-// The lock % that goes into the engine frames (torque, pedal, rpm): the lock
-// when Lock Source is Engine Torque or Both, otherwise 0 (engine at a light cruise)
-static uint8_t volvoP1EngineLockPercent(uint8_t lockPercent)
-{
-  if (volvoP1LockSource == VOLVO_P1_SOURCE_SLIP)
-  {
-    return 0;
-  }
-  return lockPercent;
-}
-
-// The lock % that goes into the wheel speeds: the lock when Lock Source is Wheel
-// Slip or Both, otherwise 0 (all four wheels the same)
-static uint8_t volvoP1SlipLockPercent(uint8_t lockPercent)
-{
-  if (volvoP1LockSource == VOLVO_P1_SOURCE_TORQUE)
-  {
-    return 0;
-  }
-  return lockPercent;
-}
-
-// Rear wheel / road speed to send, 0.01 km/h per count (Road Speed setting)
-static uint16_t volvoP1RearSpeedRaw()
-{
-  return (uint16_t)volvoP1RoadSpeedKmh * 100;
-}
-
-// Engine rpm to send: Road Speed x the Gear setting's ratio (rpm per km/h, from
-// the V50 logs), so the rpm and the road speed always match a real gear. A pair
-// that matches no gear (4500 rpm at 30 km/h, as before) looks like a slipping
-// clutch, and the module may not pass torque to the rear with the clutch slipping.
-static uint16_t volvoP1GearRpm()
-{
-  uint16_t rpmPerKmh = VOLVO_P1_RPM_PER_KMH_GEAR2; // 2nd gear (the default)
-  if (volvoP1Gear == 1)
-  {
-    rpmPerKmh = VOLVO_P1_RPM_PER_KMH_GEAR1; // 1st gear
-  }
-  else if (volvoP1Gear == 3)
-  {
-    rpmPerKmh = VOLVO_P1_RPM_PER_KMH_GEAR3; // 3rd gear
-  }
-  uint32_t rpm = (uint32_t)volvoP1RoadSpeedKmh * rpmPerKmh;
-  if (rpm > VOLVO_P1_RPM_MAX)
-  {
-    rpm = VOLVO_P1_RPM_MAX; // e.g. 120 km/h in 1st: hold at the limit rather than send a silly number
-  }
-  return (uint16_t)rpm;
-}
-
-// Front wheel speed to send, 0.01 km/h: the rears plus the Wheel Slip share of the lock
-static uint16_t volvoP1FrontSpeedRaw(uint8_t lockPercent)
-{
-  uint16_t slipRaw = volvoP1Scale(0, (uint16_t)volvoP1SlipFullKmh * 100, volvoP1SlipLockPercent(lockPercent));
-  return volvoP1RearSpeedRaw() + slipRaw;
-}
-
 // 0x0340412E byte 3, the steering angle sensor's check byte. From all 26,820
 // logged frames (V50 and C30, every one fits):
 //   byte 3 = 0x02 - (byte 0 with its two nibbles swapped + byte 1 bit 7
@@ -939,7 +891,10 @@ static void standaloneTx(twai_message_t &f)
   }
 
   noteOurFrame(f); // V11.00.7: Long Learn reports our bytes next to the car's
-  twai_transmit_v2(twaiBus1, &f, 0);
+  if (twai_transmit_v2(twaiBus1, &f, 0) == ESP_OK)
+  {
+    analyzerQueueFrame(f, 1); // SavvyCAN: our frames show on bus 1 next to the Haldex's replies (no-op when not logging)
+  }
 }
 
 void Gen1_releaseCeiling(bool ceilingStillOurs)
@@ -4858,8 +4813,8 @@ void VolvoP2Gen2_frames100()
 // The 2002/2003 P2 logs are pre-facelift (250 kbit/s, other IDs), not used here.
 
 // Static frame data and counters: top of this file.
-// 0x01A2402A is also in the DEM's table but never appears in the log, so it is not sent.
-// V11 TODO (bench): if a scan shows a "no communication" fault for it, capture a car.
+// 0x01A2402A is also in the DEM's table but never appears in the log. V11.00.18: sent every 100 ms with VE
+// HaldexController's captured bytes (see VOLVO_P2G3_1A2402A_DATA). Bench A/B: TXMUTE 0x01A2402A, then read faults.
 
 // Gen 3 lock % -> 10-bit engine torque field of 0x0062401E (b0[1:0]:b1), 2026-11-27 (lockfix_volvo_p2_lever.md §3d,
 // MODELLED from the S60R DEM, table scripts/lockfix_volvo_p2/p03_table.json). In standalone the DEM sits in mode 0
@@ -5043,6 +4998,9 @@ void VolvoP2Gen3_frames100()
   // 0x11420006 - V11.00.0 new: the DEM listens for it (OEM code: MO table).
   // 120 ms in the 500k S60 log; sent every 100 ms with that log's steady bytes.
   sendVolvoSaabFrame(VOLVO_P2G3_11420006_ID, true, VOLVO_P2G3_11420006_DATA); // [REA #70: its fields are referenced nowhere]
+
+  // 0x01A2402A - V11.00.18 new, gen 3 only (gen 43's 100 ms set is VolvoGen4_frames100 - not added there)
+  sendVolvoSaabFrame(VOLVO_P2G3_1A2402A_ID, true, VOLVO_P2G3_1A2402A_DATA); // [REA s15/s16/s17 mon only][VE capture, b2 qualifier 0]
 }
 
 void VolvoGen4_frames10()
@@ -5886,20 +5844,16 @@ void Saab93_frames1000()
 //
 // What goes in them:
 //   - Steady bytes: a real frame of each, taken from Drive.csv at 56.9 s
-//     (30 km/h, light throttle, no brake, wheel straight).
+//     (30 km/h, light throttle, no brake, wheel straight) - except torque, rpm,
+//     wheels and road speed (below).
 //   - Counters / toggles: copied from the full C30 PCAN trace (idle.trc), which
 //     caught every frame, so the patterns are exact.
-//   - The lock: chosen on the Settings page (Volvo P1 Standalone card, saved):
-//       Engine Torque - torque + pedal rise with the lock. In the logs the
-//                       module follows torque almost 1:1, so this is the default.
-//       Wheel Slip    - the front wheels run faster than the rears (wheelspin).
-//       Both          - the two together.
-//     lockRequestPercent() gives the lock % (Learn sweep, learn table and every
-//     lock gate already applied), exactly as on the other direct-lock request units.
-//   - Speed: the Road Speed setting on the rear wheels and the road speed frame;
-//     the fronts the same unless Wheel Slip is in use.
-//   - Engine rpm: Road Speed x the Gear setting's ratio (1st-3rd, from the logs),
-//     so rpm and speed always match a real gear.
+//   - The lock (2026-12-08, no settings): 100 % = the car's own frames at a real
+//     540 reading (Pull-from-standstill.csv -47.11 s, no wheelspin): torque 527 /
+//     559 and pedal 184 scale from 0 with the lock %; rpm 4499 and wheels / road
+//     speed 38.7-39.1 km/h stay at that state. Nothing is sent above what the car
+//     sent. lockRequestPercent() gives the lock % (Learn sweep, learn table and
+//     every lock gate already applied).
 //   - Steering: straight ahead and still, with the sensor's own check byte.
 //   - Brake / handbrake: from Follow Brake / Follow Handbrake.
 // The AWD module answers on 0x1960000A, decoded in parseCANHdx.
@@ -5915,21 +5869,20 @@ static void volvoP1SendEngineTorque(uint8_t lockPercent)
   uint8_t data[8];
   volvoP1Copy(data, VOLVO_P1_0300410E_DATA);
 
-  // engine torque, 12-bit with 2048 = 0 (scale not known): 0 at 0 % lock,
-  // Torque at 100 % (setting) at full lock
-  uint8_t enginePercent = volvoP1EngineLockPercent(lockPercent);
-  uint16_t torqueAboveZero = volvoP1Scale(0, volvoP1TorqueFull, enginePercent);
-  uint16_t torque = 2048 + torqueAboveZero;
-  uint8_t pedal = (uint8_t)volvoP1Scale(0, VOLVO_P1_REQUEST_PEDAL_FULL, enginePercent);
+  // engine torques, 12-bit with 2048 = 0 (scale not known): 0 at 0 % lock, the
+  // logged 540 values (527 / 559) at 100 % - the module follows torque ~1:1
+  uint16_t torqueA = 2048 + volvoP1Scale(0, VOLVO_P1_FULL_TORQUE_A, lockPercent);
+  uint16_t torqueB = 2048 + volvoP1Scale(0, VOLVO_P1_FULL_TORQUE_B, lockPercent);
+  uint8_t pedal = (uint8_t)volvoP1Scale(0, VOLVO_P1_FULL_PEDAL, lockPercent);
 
-  data[0] = 0x90 | ((torque >> 8) & 0x0F); // top nibble steady (9), bottom = torque top 4 bits [KM -][REA none][LOG]
-  data[1] = torque & 0xFF;                 // torque bottom 8 bits [KM -][REA none][LOG: module follows it ~1:1]
-  data[4] = 0xA0 | ((torque >> 8) & 0x0F); // top nibble A = brake off, bottom = second torque top 4 bits [KM -][REA none][LOG]
-  data[5] = torque & 0xFF;                 // second torque bottom 8 bits (the car keeps the two within a few counts) [KM -][REA none][LOG]
-  data[7] = pedal;                         // accelerator pedal, 0-255 [KM -][REA none][LOG: 231 = full throttle]
-  // bytes 2, 3, 6: steady table values [KM -][REA none]
+  data[0] = 0x90 | ((torqueA >> 8) & 0x0F); // top nibble steady (9), bottom = torque top 4 bits [KM -][REA none][LOG]
+  data[1] = torqueA & 0xFF;                 // torque bottom 8 bits [KM -][REA none][LOG: module follows it ~1:1]
+  data[4] = 0xA0 | ((torqueB >> 8) & 0x0F); // top nibble A = brake off, bottom = second torque top 4 bits [KM -][REA none][LOG]
+  data[5] = torqueB & 0xFF;                 // second torque bottom 8 bits [KM -][REA none][LOG]
+  data[7] = pedal;                          // accelerator pedal, raw 0-255 [KM -][REA none][LOG: 184 at the 540]
+  // bytes 2, 3, 6: as logged at the 540 [KM -][REA none]
 
-  volvoP1SentTorque = torqueAboveZero; // for the live readout
+  volvoP1SentTorque = torqueA - 2048; // for the live readout
   volvoP1SentPedal = pedal;
 
   if (brakeForHaldex())
@@ -6128,31 +6081,15 @@ void VolvoP1_frames10()
 void VolvoP1_frames13()
 {
   uint8_t data[8];
-  const uint8_t lockPercent = lockRequestPercent();
-  uint16_t rearRaw = volvoP1RearSpeedRaw();             // Road Speed setting
-  uint16_t frontRaw = volvoP1FrontSpeedRaw(lockPercent); // the same, plus any Wheel Slip
-  volvoP1SentRearRaw = rearRaw;   // for the live readout
-  volvoP1SentFrontRaw = frontRaw;
+  volvoP1SentRearRaw = VOLVO_P1_FULL_REAR_RAW;   // for the live readout and the pulse counters
+  volvoP1SentFrontRaw = VOLVO_P1_FULL_FRONT_RAW;
 
-  // 0x01C04026 - four wheel speeds, 16-bit, 0x8000 = stopped, order RL RR FL FR
-  // bytes 0-7 [KM -][REA none][LOG: 0.01 km/h, order from the V50 traces]
-  uint16_t rearWord = 0x8000 + rearRaw;
-  uint16_t frontWord = 0x8000 + frontRaw;
-  data[0] = (rearWord >> 8) & 0xFF;  // rear left, high byte
-  data[1] = rearWord & 0xFF;         // rear left, low byte
-  data[2] = (rearWord >> 8) & 0xFF;  // rear right, high byte
-  data[3] = rearWord & 0xFF;         // rear right, low byte
-  data[4] = (frontWord >> 8) & 0xFF; // front left, high byte
-  data[5] = frontWord & 0xFF;        // front left, low byte
-  data[6] = (frontWord >> 8) & 0xFF; // front right, high byte
-  data[7] = frontWord & 0xFF;        // front right, low byte
-  sendVolvoSaabFrame(VOLVO_P1_WHEELS_ID, true, data);
+  // 0x01C04026 - four wheel speeds (RL RR FL FR, 0x8000 + 0.01 km/h), as logged at the 540
+  // [KM -][REA none][LOG]
+  sendVolvoSaabFrame(VOLVO_P1_WHEELS_ID, true, VOLVO_P1_01C04026_DATA);
 
-  // 0x02104136 - road speed in bytes 6-7 (follows the rear wheels, which don't spin)
-  volvoP1Copy(data, VOLVO_P1_02104136_DATA);
-  data[6] = (rearRaw >> 8) & 0xFF; // speed high byte [KM -][REA none][LOG]
-  data[7] = rearRaw & 0xFF;        // speed low byte [KM -][REA none][LOG]
-  sendVolvoSaabFrame(VOLVO_P1_SPEED_ID, true, data);
+  // 0x02104136 - road speed in bytes 6-7, as logged at the 540 [KM -][REA none][LOG]
+  sendVolvoSaabFrame(VOLVO_P1_SPEED_ID, true, VOLVO_P1_02104136_DATA);
 
   // 0x02000026 - brake pressure (byte 5 + byte 4 bits 6-7). Released = as logged.
   volvoP1Copy(data, VOLVO_P1_02000026_DATA);
@@ -6183,13 +6120,10 @@ void VolvoP1_frames20()
 {
   uint8_t data[8];
 
-  // 0x0090411E - engine rpm from Road Speed and Gear (not the lock, so it always
-  // matches a real gear); byte 0 bit 7 on every 10th send
+  // 0x0090411E - engine rpm 4499 as logged at the 540 (1st gear at 38.9 km/h, the
+  // same whatever the lock); byte 0 bit 7 on every 10th send
   volvoP1Copy(data, VOLVO_P1_0090411E_DATA);
-  uint16_t rpm = volvoP1GearRpm();
-  volvoP1SentRpm = rpm; // for the live readout
-  data[2] = 0xE0 | ((rpm >> 8) & 0x1F); // top 3 bits steady, bottom 5 = rpm top bits [KM -][REA none][LOG]
-  data[3] = rpm & 0xFF;                 // rpm bottom 8 bits [KM -][REA none][LOG: 1 rpm/bit]
+  volvoP1SentRpm = VOLVO_P1_FULL_RPM; // for the live readout
   if (volvoP1Count20 % 10 == 0)
   {
     data[0] = data[0] | (1 << 7); // every 10th send, like the car

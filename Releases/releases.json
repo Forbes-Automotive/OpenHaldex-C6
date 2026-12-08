@@ -3,6 +3,23 @@
   "latest": "11.00.6",
   "releases": [
     {
+      "version": "11.00.18",
+      "channel": "beta",
+      "date": "2026-12-08",
+      "ota": true,
+      "notes": "Beta. Volvo P1 (S40 / V50): every mode except Stock now sends the module the car's own frames from a real full-lock reading (torque and pedal follow the lock %, engine at 4,500 rpm, wheels at 39 km/h), so it should lock with the ignition on, standing still, engine off. The five Volvo P1 lock settings are gone, and the card's live line also shows whether the module sees the engine running. SavvyCAN logging no longer switches the controller off: the mode keeps running and the frames sent to the Haldex are logged too (pick Stock for a stock capture). Volvo: fault codes and oil temperature on the P1, more Volvo diagnostic reply IDs accepted, and one more P2 facelift standalone frame. Bench self-test: hold the mode button while powering up - the LED cycles through its colours, then with CHS and HDX wired together the CAN loop test runs (fast green blink = pass, solid red = fail), no WiFi needed. Not yet car-tested. Everything else as 11.00.17.",
+      "firmware": {
+        "path": "V11.00.18/firmware.bin",
+        "size": 1574096,
+        "sha256": "0e6dfa4f52c4f75d74e738296b554abce3c94cf73e10e1942fbef4907c041885"
+      },
+      "filesystem": {
+        "path": "V11.00.18/littlefs.bin",
+        "size": 458752,
+        "sha256": "72b53a6e00c36a3f9601ebe056643d9af8d0de66c3d6532a8f0537b7836d7abd"
+      }
+    },
+    {
       "version": "11.00.17",
       "channel": "beta",
       "date": "2026-12-03",

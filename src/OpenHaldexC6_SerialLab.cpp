@@ -42,6 +42,8 @@
 //   WSLR <raw>          front left-vs-right wheel-speed split (VL - VR), VAQ lock request
 //   TXADD <id> <ms> <bytes..> [MAGIC <hex>] [CNT <byte> <mask>]   extra periodic frame (bench); TXDEL / TXCLR / TXS
 //   TXMUTE <id> | ALL | CLR   drop the generation's own frame(s) (bench bisect / whole-set replay)
+//   MON <id..> | ALL | OFF    raw receive: RX,<bus>,<ms>,<id>,<dlc>,<hex> per frame (named IDs stay off the other bus)
+//   TX <id> <bytes> / TX0     one raw frame now on Bus 1 / Bus 0 - the host runs TP2.0 / ISO-TP / D2 itself
 //   HELP                -> list of commands
 // Telemetry also carries an FB line per sample: the raw feedback frame the
 // per-generation decoder last accepted (0x118 / 0x137 / 0x2C0 ...), its age,
@@ -90,6 +92,28 @@ struct LabExtraFrame
 };
 static LabExtraFrame labExtra[LAB_EXTRA_MAX] = {};
 
+// ---- Raw frame bridge (bench, V11.00.18): MON + TX ----
+// A host speaks any diagnostic protocol itself (TP2.0, ISO-TP, Volvo D2, KWP) by sending single frames
+// with TX and reading the module's frames back as RX lines. Nothing here decodes a protocol, so a new
+// controller on the bench needs no firmware change. The CAN RX tasks call labMonTap(); the lab task
+// prints what it queued:  RX,<bus>,<ms>,<id hex>,<dlc>,<data hex>
+#define LAB_MON_MAX 8
+#define LAB_MON_DEPTH 128
+static QueueHandle_t labMonQueue = nullptr;
+struct LabMonFrame
+{
+  uint32_t ms;
+  uint32_t id;
+  uint8_t bus;
+  uint8_t extd;
+  uint8_t dlc;
+  uint8_t data[8];
+};
+static volatile bool labMonAll = false;   // MON ALL: every frame, both buses (copied, still forwarded)
+static volatile uint8_t labMonCount = 0;  // explicit IDs in labMonIds (frames kept off the other bus)
+static uint32_t labMonIds[LAB_MON_MAX] = {};
+static volatile uint32_t labMonDropped = 0;
+
 // ---- Small helpers -------------------------------------------------------------
 
 static const char *labUdsErr(int rc)
@@ -110,6 +134,51 @@ static void labPrintHex(const uint8_t *b, size_t n)
 {
   for (size_t i = 0; i < n; i++)
     Serial.printf("%02X", b[i]);
+}
+
+// Called from parseCANHdx (bus 1) and parseCANChs (bus 0) for every received frame. Cheap when MON is
+// off (two loads). Never blocks: a full queue counts a drop, reported by MON with no argument.
+bool labMonTap(const twai_message_t &m, uint8_t bus)
+{
+  if (labMonQueue == nullptr || (!labMonAll && labMonCount == 0))
+    return false;
+  bool named = false;
+  const uint8_t cnt = labMonCount;
+  for (uint8_t i = 0; i < cnt && i < LAB_MON_MAX; i++)
+    if (labMonIds[i] == m.identifier)
+    {
+      named = true;
+      break;
+    }
+  if (!named && !labMonAll)
+    return false;
+  LabMonFrame f;
+  f.ms = millis();
+  f.id = m.identifier;
+  f.bus = bus;
+  f.extd = m.extd ? 1 : 0;
+  f.dlc = m.data_length_code > 8 ? 8 : m.data_length_code;
+  memcpy(f.data, m.data, 8);
+  if (xQueueSend(labMonQueue, &f, 0) != pdTRUE)
+    labMonDropped = labMonDropped + 1;
+  return named;
+}
+
+// Print what labMonTap queued. Runs in the lab task only.
+static void labMonDrain()
+{
+  if (labMonQueue == nullptr)
+    return;
+  LabMonFrame f;
+  uint8_t budget = 64; // keep the command parser responsive under a flood
+  while (budget-- && xQueueReceive(labMonQueue, &f, 0) == pdTRUE)
+  {
+    Serial.printf("RX,%u,%lu,%0*lX,%u,", (unsigned)f.bus, (unsigned long)f.ms, f.extd ? 8 : 3,
+                  (unsigned long)f.id, (unsigned)f.dlc);
+    for (uint8_t i = 0; i < f.dlc; i++)
+      Serial.printf("%02X", f.data[i]);
+    Serial.print('\n');
+  }
 }
 
 // Parse "22 F1 87" or "22F187" into bytes. Returns count, 0 on a bad token.
@@ -1050,12 +1119,91 @@ static void labHandleLine(char *line)
     for (uint8_t i = 0; i < dtcCount; i++) Serial.printf("FLT,%s,%s\n", dtcList[i].code, dtcList[i].detail);
     Serial.printf("OK,FAULTS,%u,%s,%s\n", (unsigned)dtcCount, dtcProtocol, dtcMessage);
   }
+  else if (strcmp(line, "MON") == 0)
+  {
+    // MON                 list (and the drop count)
+    // MON OFF             stop
+    // MON ALL             every frame on both buses, copied (still forwarded)
+    // MON <id> [<id>..]   only these IDs (up to 8, hex; > 7FF = 29-bit); they are kept off the other bus
+    while (*arg == ' ') arg++;
+    if (*arg == '\0')
+    {
+      Serial.printf("MON,ALL,%u,DROPPED,%lu", labMonAll ? 1 : 0, (unsigned long)labMonDropped);
+      for (uint8_t i = 0; i < labMonCount; i++) Serial.printf(",%lX", (unsigned long)labMonIds[i]);
+      Serial.println();
+      Serial.println("OK,MON");
+      return;
+    }
+    if (labMonQueue == nullptr) { Serial.println("ERR,MON no queue"); return; }
+    if (strncasecmp(arg, "OFF", 3) == 0)
+    {
+      labMonAll = false;
+      labMonCount = 0;
+      xQueueReset(labMonQueue);
+      labMonDropped = 0;
+      Serial.println("OK,MON,OFF");
+      return;
+    }
+    if (strncasecmp(arg, "ALL", 3) == 0)
+    {
+      labMonCount = 0;
+      xQueueReset(labMonQueue);
+      labMonDropped = 0;
+      labMonAll = true;
+      Serial.println("OK,MON,ALL");
+      return;
+    }
+    uint32_t ids[LAB_MON_MAX];
+    uint8_t n = 0;
+    char *p = arg;
+    while (*p && n < LAB_MON_MAX)
+    {
+      while (*p == ' ') p++;
+      if (!*p) break;
+      char *end = nullptr;
+      const uint32_t id = (uint32_t)strtoul(p, &end, 16);
+      if (end == p || id == 0 || id > 0x1FFFFFFF) { Serial.println("ERR,MON bad id"); return; }
+      ids[n++] = id;
+      p = end;
+    }
+    labMonAll = false;
+    labMonCount = 0; // tap sees an empty list while the IDs change
+    for (uint8_t i = 0; i < n; i++) labMonIds[i] = ids[i];
+    xQueueReset(labMonQueue);
+    labMonDropped = 0;
+    labMonCount = n;
+    Serial.printf("OK,MON,%u\n", (unsigned)n);
+  }
+  else if (strcmp(line, "TX") == 0 || strcmp(line, "TX0") == 0)
+  {
+    // TX <id hex> [b0 .. b7]   one frame on Bus 1 (TX0 = Bus 0), now. id > 7FF = 29-bit.
+    while (*arg == ' ') arg++;
+    char *end = nullptr;
+    const uint32_t id = (uint32_t)strtoul(arg, &end, 16);
+    if (end == arg || id == 0 || id > 0x1FFFFFFF) { Serial.println("ERR,TX needs <id hex> [bytes]"); return; }
+    twai_message_t m{};
+    m.identifier = id;
+    m.extd = id > 0x7FF;
+    uint8_t b[9];
+    size_t n = 0;
+    while (*end == ' ') end++;
+    if (*end)
+    {
+      n = labParseHexBytes(end, b, sizeof(b));
+      if (n == 0 || n > 8) { Serial.println("ERR,TX 0..8 data bytes"); return; }
+    }
+    m.data_length_code = (uint8_t)n;
+    memcpy(m.data, b, n);
+    const bool bus0 = (line[2] == '0');
+    if (!canTransmit(bus0 ? twaiBus0 : twaiBus1, &m)) { Serial.println("ERR,TX transmit failed"); return; }
+    Serial.println("OK,TX");
+  }
   else if (strcmp(line, "HELP") == 0)
   {
     Serial.println("OK,HELP,PING GET LOG CEIL FLOOR FIXHUNT QBIT MODE CF"
                    " BPKFLOOR SLEWIST SLEWSOLF TRAEG SCHUB STATUS FORCEIST FORCESOLF"
                    " WSFREEZE WSBASE WSDITHER WSFRONT WSLR UDS BLOCKS BLOCK OVR OVRS OVRCLR DANGER DANGERNM"
-                   " GEN SA RXIDS RXCLR DIAGID UDSRAW DTC DTCCLR SESS TP TXADD TXDEL TXCLR TXS TXMUTE HELP");
+                   " GEN SA RXIDS RXCLR DIAGID UDSRAW DTC DTCCLR SESS TP TXADD TXDEL TXCLR TXS TXMUTE MON TX TX0 HELP");
   }
   else
   {
@@ -1098,6 +1246,8 @@ static void serialLabTask(void *arg)
     if (isStandalone)
       labExtraSend(millis());
 
+    labMonDrain();
+
     if (labLogIntervalMs > 0)
     {
       const uint32_t now = millis();
@@ -1108,7 +1258,8 @@ static void serialLabTask(void *arg)
       }
     }
 
-    vTaskDelay(10 / portTICK_PERIOD_MS);
+    // 1 ms while MON is on: a TP2.0 / ISO-TP host answers flow control and ACKs through this loop.
+    vTaskDelay((labMonAll || labMonCount) ? 1 : (10 / portTICK_PERIOD_MS));
   }
 }
 
@@ -1125,6 +1276,7 @@ void setupSerialLab()
   // a detached host from blocking this task on a full buffer.
   Serial.begin(500000);
   Serial.setTxTimeoutMs(10);
+  labMonQueue = xQueueCreate(LAB_MON_DEPTH, sizeof(LabMonFrame));
   xTaskCreate(serialLabTask, "serialLab", 4096, NULL, 2, NULL);
   Serial.println("OK,LAB,READY"); // positive sign-of-life after a reset
 }
