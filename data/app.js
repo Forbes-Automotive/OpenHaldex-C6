@@ -315,7 +315,7 @@ function updateVolvoSaabHint(gen) {
   const speed = document.getElementById("canSpeedKbps");
   if (speed) speed.textContent = canSpeedForGeneration(gen);
 
-  // Volvo P1 Standalone card (V11.00.1): only for generation 31
+  // Volvo P1 card (V11.00.1, settings removed 2026-12-08): only for generation 31
   const p1Card = document.getElementById("volvoP1Card");
   if (p1Card) {
     if (gen === 31) {
@@ -348,29 +348,6 @@ function updateVolvoSaabHint(gen) {
   }
 }
 
-// Volvo P1 Standalone card (V11.00.1): the defaults the Reset to Defaults button puts back
-const VOLVO_P1_DEFAULTS = { source: 0, roadSpeedKmh: 30, gear: 2, torqueFull: 600, slipFullKmh: 10 };
-
-// Put the saved Volvo P1 values into the card's controls
-function showVolvoP1Settings(source, roadSpeedKmh, gear, torqueFull, slipFullKmh) {
-  const sourceSelect = document.getElementById("volvoP1LockSource");
-  if (sourceSelect) sourceSelect.value = String(source);
-  const gearSelect = document.getElementById("volvoP1Gear");
-  if (gearSelect && gear !== undefined) gearSelect.value = String(gear);
-  const speedRange = document.getElementById("volvoP1RoadSpeedRange");
-  const speedValue = document.getElementById("volvoP1RoadSpeedValue");
-  if (speedRange) speedRange.value = roadSpeedKmh;
-  if (speedValue) speedValue.textContent = roadSpeedKmh;
-  const torqueRange = document.getElementById("volvoP1TorqueFullRange");
-  const torqueValue = document.getElementById("volvoP1TorqueFullValue");
-  if (torqueRange) torqueRange.value = torqueFull;
-  if (torqueValue) torqueValue.textContent = torqueFull;
-  const slipRange = document.getElementById("volvoP1SlipFullRange");
-  const slipValue = document.getElementById("volvoP1SlipFullValue");
-  if (slipRange) slipRange.value = slipFullKmh;
-  if (slipValue) slipValue.textContent = slipFullKmh;
-}
-
 // The live line on the Volvo P1 card: what standalone is sending and what the module answers
 function updateVolvoP1Live(data) {
   const line = document.getElementById("volvoP1Live");
@@ -383,10 +360,11 @@ function updateVolvoP1Live(data) {
   let answer = "no reply from the module";
   if (p1.engagementCount !== null && p1.engagementCount !== undefined) {
     answer = "module engagement " + p1.engagementCount + " of 540";
-  }
-  if (!p1.standalone) {
-    line.textContent = "Live: OEM mode (the car's own frames pass through) - " + answer + ".";
-    return;
+    if (typeof p1.status === "number") {
+      // 0x1960000A byte 5: bit 1 set (0x2E) = the module thinks the engine is off
+      const hex = "0x" + p1.status.toString(16).toUpperCase().padStart(2, "0");
+      answer += ", status " + hex + ((p1.status & 0x02) ? " (sees engine OFF)" : " (sees engine running)");
+    }
   }
   line.textContent =
     "Live: asking " + p1.lockPercent + " %" +
@@ -464,10 +442,6 @@ async function initStoredSettings() {
     if (esp14Range && data.esp14MinFloorPct !== undefined) {
       esp14Range.value = data.esp14MinFloorPct;
       if (esp14Val) esp14Val.textContent = data.esp14MinFloorPct;
-    }
-
-    if (data.volvoP1LockSource !== undefined) {
-      showVolvoP1Settings(data.volvoP1LockSource, data.volvoP1RoadSpeedKmh, data.volvoP1Gear, data.volvoP1TorqueFull, data.volvoP1SlipFullKmh);
     }
 
     const llNotes = document.getElementById("longLearnNotes");
@@ -710,7 +684,7 @@ async function refreshStatus() {
     document.getElementById("faultStored").textContent     = healthOnOff(data.faultStored, data.healthSupported);
     document.getElementById("haldexTempC").textContent     = displayValue(data.haldexTempC);
     updateHaldexWarnings(data); // red card at the top of the dashboard when the Haldex reports a problem
-    updateVolvoP1Live(data);    // live line on the Volvo P1 Standalone card (V11.00.1)
+    updateVolvoP1Live(data);    // live line on the Volvo P1 card
 
     // Per-corner slip [FL, FR, RL, RR]; null (no data / stale) shows as "--".
     {
@@ -1812,41 +1786,6 @@ function initSettings() {
   // save on release (change) so a live car isn't streamed calibration changes.
   // Reset buttons put the slider back to the firmware default and save it,
   // in case a page scroll nudged the value.
-  // Volvo P1 Standalone card (V11.00.1): the dropdown saves straight away, the
-  // sliders update their number while dragging and save when let go
-  const p1Source = document.getElementById("volvoP1LockSource");
-  if (p1Source) {
-    p1Source.addEventListener("change", () => { saveSetting("volvoP1LockSource", parseInt(p1Source.value)); });
-  }
-  const p1Gear = document.getElementById("volvoP1Gear");
-  if (p1Gear) {
-    p1Gear.addEventListener("change", () => { saveSetting("volvoP1Gear", parseInt(p1Gear.value)); });
-  }
-  const p1Sliders = [
-    { range: "volvoP1RoadSpeedRange", value: "volvoP1RoadSpeedValue", key: "volvoP1RoadSpeedKmh" },
-    { range: "volvoP1TorqueFullRange", value: "volvoP1TorqueFullValue", key: "volvoP1TorqueFull" },
-    { range: "volvoP1SlipFullRange", value: "volvoP1SlipFullValue", key: "volvoP1SlipFullKmh" },
-  ];
-  p1Sliders.forEach((slider) => {
-    const rangeElem = document.getElementById(slider.range);
-    const valueElem = document.getElementById(slider.value);
-    if (rangeElem) {
-      rangeElem.addEventListener("input", () => { if (valueElem) valueElem.textContent = rangeElem.value; });
-      rangeElem.addEventListener("change", () => { saveSetting(slider.key, parseInt(rangeElem.value)); });
-    }
-  });
-  const p1Reset = document.getElementById("volvoP1ResetBtn");
-  if (p1Reset) {
-    p1Reset.addEventListener("click", () => {
-      showVolvoP1Settings(VOLVO_P1_DEFAULTS.source, VOLVO_P1_DEFAULTS.roadSpeedKmh, VOLVO_P1_DEFAULTS.gear, VOLVO_P1_DEFAULTS.torqueFull, VOLVO_P1_DEFAULTS.slipFullKmh);
-      saveSetting("volvoP1LockSource", VOLVO_P1_DEFAULTS.source);
-      saveSetting("volvoP1RoadSpeedKmh", VOLVO_P1_DEFAULTS.roadSpeedKmh);
-      saveSetting("volvoP1Gear", VOLVO_P1_DEFAULTS.gear);
-      saveSetting("volvoP1TorqueFull", VOLVO_P1_DEFAULTS.torqueFull);
-      saveSetting("volvoP1SlipFullKmh", VOLVO_P1_DEFAULTS.slipFullKmh);
-    });
-  }
-
   const bpkRange = document.getElementById("bpkCeilingRange");
   const bpkVal = document.getElementById("bpkCeilingValue");
   const bpkReset = document.getElementById("bpkCeilingResetBtn");
@@ -4465,7 +4404,6 @@ const BACKUP_GENERAL_KEYS = [
   "extButtonForceMode", "extBtnForceModeValue", "forceModesPriority", "driveModeForce", "driveModeForceValues",
   "disableOnboardButton", "disableExternalButton",
   "followBrake", "invertBrake", "followHandbrake", "invertHandbrake", "followABS",
-  "volvoP1LockSource", "volvoP1RoadSpeedKmh", "volvoP1Gear", "volvoP1TorqueFull", "volvoP1SlipFullKmh",
   "fixHunting", "dangerZoneEnabled", "esp14MinFloorPct", "bpkCeilingNm",
   "steeringScaleEnabled", "lockReleaseEnabled", "lockReleaseRatePerSec", "liveDiagEnabled", "ledBrightness",
   "slipWheelbaseMm", "slipTrackFrontMm", "slipTrackRearMm", "slipSteeringRatio",

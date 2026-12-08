@@ -2,7 +2,7 @@
 #include <OpenHaldexC6_defs.h>
 
 // Current firmware version
-#define FW_VERSION "11.00.17" // also bump data/version.json ("fs")
+#define FW_VERSION "11.00.18" // also bump data/version.json ("fs")
 
 // Hardware (PCB) version shown in System Info. One board so far; when a second
 // one exists, readBoardRev() (OpenHaldexC6_defs.h, not written yet) picks it.
@@ -1124,6 +1124,43 @@ V11.00.17 - (2026-12-03, BETA) Gen2 KWP login fix
           up to 103 bytes (15 frames = the A0/A1 block size). 5 bytes or fewer = one frame, as before.
           A missing answer to the key is now logged. Key (seed + 0x762B) and address 0x0A unchanged - both right.
           Found by the 2026-12-02 flash read-back study (Gen2 + Gen4 reports, independently). Not car-tested.
+V11.00.18 - (2026-12-03, not released) Volvo diagnostics + one P2 frame.
+        - Volvo D2 replies are also taken on 0x01004001 and 0x00404001 while a D2 request waits for 0x01204001.
+          Which unit answers where is not known - most likely the pre-facelift (21) and P1 (31) units, whose
+          reply IDs we never knew. Replies are still checked for module 0x1A. HDX.cpp hdxTapDiagnosticReply.
+        - Volvo P1 (31): fault-code read / clear (CB 1A AE 11 / AF 11 on 0x000FFFFE) and the oil temperature (CD 1A A6 00
+          02 01, Live Diagnostics) - the same D2 requests as gens 3 / 21 / 43.
+          Not tested on a P1 (module 0x1A and the reply ID are inferred). The P3 bench notes next to a fault code now
+          show on gen 43 only.
+        - Volvo P2 facelift (3), standalone: 0x01A2402A every 100 ms = 00 1D E0 07 80 00 80 00 - the last frame in the
+          DEM's receive table we never sent. Bytes from a car capture, except b2 0xE2 -> 0xE0 so the qualifier
+          (b2 bits 1-2) reads 0, the value the S60R signal monitor expects. The S60R code takes no lock action on this
+          frame, so no lock change is expected; the 100 ms rate is a guess. Not on gen 43. Not tested on a unit -
+          bench A/B: TXMUTE 0x01A2402A, then read faults.
+        - Serial lab (bench only): raw frame bridge. MON <id..> | ALL | OFF prints received frames as
+          RX,<bus>,<ms>,<id>,<dlc>,<hex> (named IDs are kept off the other bus, like the diagnostic taps); TX / TX0 sends
+          one frame on Bus 1 / Bus 0. The PC then runs TP2.0 / ISO-TP / Volvo D2 / Ford KWP itself
+          (REA haldex_flash_readback/hbench.py) - identification and flash read-back of a bench controller with no
+          firmware change per unit. Not tested on hardware yet.
+        - Bench self-test, no WiFi needed (2026-12-08, no version bump): hold the mode button while powering up.
+          The LED shows red / green / blue / pink / cyan / white at full brightness, then (button let go, CHS and HDX
+          wired together) the CAN loop test runs once a second: fast green blink = both directions pass, solid red =
+          fail. Stays on until the next power-up; low power is held off meanwhile. The button is read before
+          setupButtons() and the release waited for, so the held press doesn't also change the mode. IO.cpp
+          bootSelfTestCheck() / bootSelfTestStart().
+        - Volvo P1 (31) lock inputs = a real full lock, no settings (2026-12-08, no version bump). 100 % is now the
+          car's own frames at a logged 540 reading (Pull-from-standstill.csv -47.11 s, no wheelspin): torque 527 /
+          559 and pedal 184 scale from 0 with the lock %; rpm 4499 and wheels / road speed 38.7-39.1 km/h stay at that
+          state. Before: torque 600 (above anything the car ever sent - logged max 559), 2nd-gear rpm ~1980 at
+          30 km/h. The five Volvo P1 settings (Lock Source, Road Speed, Gear, Torque at 100 %, Slip at 100 %) are
+          gone from the page, API, NVS and backups; the card keeps its live line, now with the module's status byte
+          (0x1960000A b5: 0x2E = it sees the engine off, 0x2C / 0x3C = running).
+        - SavvyCAN logging (WiFi or Serial analyzer) no longer switches the controller off (2026-12-08). It used to
+          set disableController (saved, never cleared again), stop our frames and forward the car's untouched, and
+          skip the Haldex feedback decode - so every logged mode test was really Stock (all of Simon's P1 "50:50 /
+          standalone" logs, 2026-11-29: the module followed the car's real torque frame for frame). Now the mode
+          keeps running, the readout keeps updating, the brake / handbrake outputs and ESP-NOW control keep working,
+          and every frame we send the Haldex is logged on bus 1 next to its replies. Pick Stock for a stock capture.
 */
 
 

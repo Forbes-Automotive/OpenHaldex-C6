@@ -13,6 +13,12 @@ void setupCHS(); // install + start controller 0 (chassis)
 void setupHDX(); // install + start controller 1 (Haldex)
 void canInstallBus(uint8_t controllerId, int txPin, int rxPin, twai_handle_t *bus); // shared driver settings
 
+// ---- Serial-lab raw monitor (SerialLab.cpp, bench) ----
+// Copies a received frame to the lab's MON queue when its ID is watched. Returns true when the ID was
+// named explicitly (MON <id>): the caller then keeps it off the other bus - it is the bench host's own
+// diagnostic traffic, like the UDS / TP2.0 taps.
+bool labMonTap(const twai_message_t &m, uint8_t bus);
+
 // ---- Tasks ----
 void broadcastOpenHaldex(void *arg);
 void parseCANChs(void *arg);

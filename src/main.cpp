@@ -69,8 +69,11 @@ void setup()
   readEEP();        // read previously stored settings in EEPROM
   setupIO();        // setup IO
   setupCAN();       // bring CAN online
+  const bool selfTest = bootSelfTestCheck(); // mode button held at power-up? LED colour cycle, waits for release (before setupButtons)
   setupButtons();   // setup mode & external mode buttons
   setupTasks();     // setup tasks
+  if (selfTest)
+    bootSelfTestStart(); // CAN loop test on the LED (needs the receive tasks running)
   setupWiFi();      // setup WiFi
   setupWebServer(); // setup WebServer
   setupAPI();       // setup API handling for WebServer

@@ -642,7 +642,7 @@ static void statusOutgoing(AsyncWebServerRequest *request)
     data["haldexCAN"] = haldexOk;
 
     // Volvo P1 (V11.00.1): what standalone is sending and what the AWD module
-    // answers, for the live line on the Volvo P1 Standalone card
+    // answers, for the live line on the Volvo P1 card
     if (haldexGeneration == GEN_VOLVO_P1)
     {
         JsonObject p1 = data["volvoP1"].to<JsonObject>(); // nested object: "volvoP1": { ... }
@@ -656,6 +656,7 @@ static void statusOutgoing(AsyncWebServerRequest *request)
         if (haldexOk)
         {
             p1["engagementCount"] = volvoP1EngagementCount; // 0-1023, 540 = full
+            p1["status"] = receivedHaldexState;             // 0x1960000A byte 5: 0x2E engine off, 0x2C / 0x3C running (bit 1 = engine off)
         }
         else
         {
@@ -875,13 +876,6 @@ static void settingsOutgoing(AsyncWebServerRequest *request)
     data["followHandbrake"] = followHandbrake;
     data["invertHandbrake"] = invertHandbrake;
     data["followABS"] = followABS; // V11.00.0
-
-    // Volvo P1 standalone lock (V11.00.1) - the Volvo P1 Standalone card
-    data["volvoP1LockSource"] = volvoP1LockSource;     // 0 engine torque, 1 wheel slip, 2 both
-    data["volvoP1RoadSpeedKmh"] = volvoP1RoadSpeedKmh; // km/h
-    data["volvoP1Gear"] = volvoP1Gear;                 // 1-3, the gear the rpm is worked out for
-    data["volvoP1TorqueFull"] = volvoP1TorqueFull;     // torque counts at 100 %
-    data["volvoP1SlipFullKmh"] = volvoP1SlipFullKmh;   // km/h at 100 %
 
     data["broadcastOpenHaldexOverCAN"] = broadcastOpenHaldexOverCAN;
     data["espNowEnabled"] = espNowEnabled; // gauges over ESP-NOW (can2gauge)
@@ -1210,28 +1204,6 @@ static void settingsIncoming(AsyncWebServerRequest *request, const String &body)
     if (data["followABS"].is<bool>())
     {
         followABS = data["followABS"]; // V11.00.0: off = our lock overrules the ABS
-    }
-
-    // Volvo P1 standalone lock (V11.00.1). Each one is kept inside a safe range.
-    if (data["volvoP1LockSource"].is<int>())
-    {
-        volvoP1LockSource = (uint8_t)constrain((int)data["volvoP1LockSource"], VOLVO_P1_SOURCE_TORQUE, VOLVO_P1_SOURCE_BOTH);
-    }
-    if (data["volvoP1RoadSpeedKmh"].is<int>())
-    {
-        volvoP1RoadSpeedKmh = (uint8_t)constrain((int)data["volvoP1RoadSpeedKmh"], 5, 120); // never 0: the module won't lock while stopped
-    }
-    if (data["volvoP1Gear"].is<int>())
-    {
-        volvoP1Gear = (uint8_t)constrain((int)data["volvoP1Gear"], 1, 3); // only 1st-3rd were in the logs
-    }
-    if (data["volvoP1TorqueFull"].is<int>())
-    {
-        volvoP1TorqueFull = (uint16_t)constrain((int)data["volvoP1TorqueFull"], 0, 1000); // 12-bit field, 2048 = 0, so up to +1000 is safe
-    }
-    if (data["volvoP1SlipFullKmh"].is<int>())
-    {
-        volvoP1SlipFullKmh = (uint8_t)constrain((int)data["volvoP1SlipFullKmh"], 0, 40);
     }
 
     if (data["espNowEnabled"].is<bool>())
