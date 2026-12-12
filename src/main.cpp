@@ -30,11 +30,14 @@ static void printMemoryReport()
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
         (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
-  twai_status_info_t s0 = {}, s1 = {};
-  twai_get_status_info_v2(twaiBus0, &s0);
-  twai_get_status_info_v2(twaiBus1, &s1);
-  DEBUG("MEM: CAN rx missed/overrun chassis %lu/%lu, haldex %lu/%lu",
-        s0.rx_missed_count, s0.rx_overrun_count, s1.rx_missed_count, s1.rx_overrun_count);
+  if (boardRev == BOARD_REV_TWAI) // native TWAI counters only exist on the original PCB (FD board: serial lab FDSTAT)
+  {
+    twai_status_info_t s0 = {}, s1 = {};
+    twai_get_status_info_v2(twaiBus0, &s0);
+    twai_get_status_info_v2(twaiBus1, &s1);
+    DEBUG("MEM: CAN rx missed/overrun chassis %lu/%lu, haldex %lu/%lu",
+          s0.rx_missed_count, s0.rx_overrun_count, s1.rx_missed_count, s1.rx_overrun_count);
+  }
   const UBaseType_t n = uxTaskGetNumberOfTasks();
   TaskStatus_t *ts = static_cast<TaskStatus_t *>(malloc(n * sizeof(TaskStatus_t)));
   if (ts == nullptr)
@@ -66,9 +69,10 @@ void setup()
   DEBUG("OpenHaldex-C6 Launching..."); // debug message to indicate startup
 #endif
 
+  readBoardRev();   // V11.00.19: which PCB (TWAI board or CAN FD board) - before any pin is driven
   readEEP();        // read previously stored settings in EEPROM
   setupIO();        // setup IO
-  setupCAN();       // bring CAN online
+  setupCAN();       // bring CAN online (native TWAI, or the two MCP2518FDs on the CAN FD board)
   const bool selfTest = bootSelfTestCheck(); // mode button held at power-up? LED colour cycle, waits for release (before setupButtons)
   setupButtons();   // setup mode & external mode buttons
   setupTasks();     // setup tasks

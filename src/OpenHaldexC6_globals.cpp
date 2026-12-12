@@ -7,6 +7,11 @@
 twai_handle_t twaiBus0; // for ESP32 C6 CANBUS 0
 twai_handle_t twaiBus1; // for ESP32 C6 CANBUS 1
 
+// V11.00.19: board revision + CAN FD board bit timing (OpenHaldexC6_canfd.cpp)
+uint8_t boardRev = BOARD_REV_TWAI; // set by readBoardRev() at boot; assume the original PCB until read
+uint16_t canFdArbKbps = 500;       // CAN FD board: arbitration bit rate (saved)
+uint8_t canFdDataFactor = 4;       // CAN FD board: data phase = 4 x 500 k = 2 Mbit/s (saved)
+
 twai_message_t rxMessageHdx; // incoming haldex message
 twai_message_t rxMessageChs; // incoming chassis message
 
@@ -498,6 +503,9 @@ volatile uint8_t udsSessionMode = 0;      // 0 none, 0x01 default session, 0x03 
 QueueHandle_t udsWebRxQueue = nullptr;    // /api/uds/read responses, tapped (copied) by the parse task
 volatile uint32_t udsWebRespId = 0;       // response ID /api/uds/read waits for; 0 = no read in flight
 volatile uint8_t udsWebBus = 0;           // bus the in-flight /api/uds/read is using
+QueueHandle_t udsLabFdQueue = nullptr;    // V11.00.19: serial lab diag replies as CanFdFrame (classic or FD format)
+volatile bool udsLabOwnsRead = false;     // true while a serial lab UDS transaction is waiting
+volatile bool udsLabSendFd = false;       // false = lab requests go out classic, true = CAN FD format (UDSFD)
 volatile uint32_t udsManualLastMs = 0;    // last web / serial-lab UDS request - the Ford live poll backs off 15 s (V11.00.10)
 
 // Haldex-bus diagnostic addressing (see defs.h). Defaults are the Haldex pair;

@@ -122,7 +122,7 @@ static bool udsSendFrame(uint32_t canId, const uint8_t *payload, uint8_t payload
     msg.data[0] = uint8_t(0x00 | payloadLen); // SF PCI byte
     memcpy(&msg.data[1], payload, payloadLen);
     for (uint8_t i = payloadLen + 1; i < 8; i++) msg.data[i] = 0xAA; // ISO-TP padding
-    return canTransmit(twaiBus1, &msg);
+    return canTransmit(CAN_BUS_1, &msg);
 }
 
 // DiagnosticSessionControl. Waits for the 0x50 ack (or NRC) so the queue is
@@ -185,7 +185,7 @@ static bool tp20SendRaw(uint32_t canId, const uint8_t *data, uint8_t len)
     msg.rtr = 0;
     msg.data_length_code = len;
     memcpy(msg.data, data, len);
-    return canTransmit(twaiBus1, &msg);
+    return canTransmit(CAN_BUS_1, &msg);
 }
 
 // Receive the next TP2.0 frame matching expectedId, waiting until the absolute
@@ -900,7 +900,7 @@ static bool gen2SecurityLogin(uint32_t testerTxId, uint32_t ecuTxId, uint8_t &se
     return false;
 }
 
-UDS::UDS(twai_handle_t canBus, QueueHandle_t rxQueue)
+UDS::UDS(uint8_t canBus, QueueHandle_t rxQueue)
     : _canBus(canBus), _rxQueue(rxQueue)
 {
 }
@@ -982,7 +982,7 @@ bool UDS::receiveFrame(twai_message_t &frame, uint32_t timeoutMs)
     uint32_t start = millis();
     while ((millis() - start) < timeoutMs)
     {
-        if (twai_receive_v2(_canBus, &frame, 10 / portTICK_PERIOD_MS) == ESP_OK)
+        if (canReceive(_canBus, frame, 10 / portTICK_PERIOD_MS))
             return true;
         delay(1);
     }
@@ -1228,7 +1228,7 @@ static int dtcIsoTp(const uint8_t *req, uint8_t reqLen, uint8_t *rsp, size_t cap
     m.data[0] = reqLen;
     memcpy(&m.data[1], req, reqLen);
     for (uint8_t i = reqLen + 1; i < 8; i++) m.data[i] = 0xAA;
-    if (!canTransmit(twaiBus1, &m)) return -2;
+    if (!canTransmit(CAN_BUS_1, &m)) return -2;
 
     uint32_t deadline = millis() + timeoutMs;
     uint16_t total = 0;
@@ -1271,7 +1271,7 @@ static int dtcIsoTp(const uint8_t *req, uint8_t reqLen, uint8_t *rsp, size_t cap
                 fc.data[1] = 0x00; // block size 0 = send everything
                 fc.data[2] = 0x02; // V11.00.13: STmin 2 ms - a full Gen5 code list is ~36 frames into an 8-deep queue
                 for (uint8_t i = 3; i < 8; i++) fc.data[i] = 0xAA;
-                canTransmit(twaiBus1, &fc);
+                canTransmit(CAN_BUS_1, &fc);
                 if (n >= total || n >= cap) return 0;
             }
             continue;
@@ -1534,7 +1534,7 @@ static int dtcVolvoD2(uint8_t service, uint8_t param, uint8_t *out, size_t cap, 
     m.data[1] = VOLVO_G4_DIAG_MODULE; // [REA S60R #45/#71: byte 1 == 0x1A checked]
     m.data[2] = service; // AE / AF [bench][no OEM code for the service table]
     m.data[3] = param;   // 0x11 [bench]
-    if (!canTransmit(twaiBus1, &m)) return -2;
+    if (!canTransmit(CAN_BUS_1, &m)) return -2;
 
     uint32_t deadline = millis() + 1500; // V11.00.13: not const - a "still working" reply pushes it out
     bool started = false;
@@ -1646,7 +1646,7 @@ static void volvoDiagPoll()
     m.data[3] = 0x00; // local ID high [bench]
     m.data[4] = 0x02; // local ID 0x0002 = DEM oil temperature [WEB vtl/volvo-ddd]
     m.data[5] = 0x01; // [bench]
-    if (canTransmit(twaiBus1, &m))
+    if (canTransmit(CAN_BUS_1, &m))
     {
         const uint32_t deadline = millis() + 300;
         twai_message_t f{};

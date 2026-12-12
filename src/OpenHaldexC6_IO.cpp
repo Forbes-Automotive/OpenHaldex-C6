@@ -109,6 +109,11 @@ static void lpDetachWakeIsrs()
 static void lpSetTransceiverStandby(bool standby)
 {
   if (standby == lpTransceiversStandby) return;
+  // V11.00.19 FD board: the transceivers' STB pins hang off the MCP2518FDs (XSTBY),
+  // CAN0_RX / CAN1_RX are SPI MISO / CAN0_CS and GPIO22 is CAN1_CS. Aggressive standby
+  // is a no-op there (the WiFi-off / task-suspend part still applies; wake comes from
+  // the frame count, the receive tasks keep polling the controllers).
+  if (boardRev == BOARD_REV_CANFD) return;
   if (standby)
   {
     canWakeRequest = false;
@@ -156,13 +161,52 @@ static void lpResumeBackgroundTasks()
 
 // ---- Setup ---------------------------------------------------------------------
 
+// Majority of three reads of a pin with the given internal pull, then the pull is released.
+static bool readPinMajority(uint8_t pin, uint8_t pullMode)
+{
+  pinMode(pin, pullMode);
+  delay(2); // let the pull settle against whatever is on the pad
+  uint8_t highs = 0;
+  for (uint8_t i = 0; i < 3; i++)
+  {
+    if (digitalRead(pin) == HIGH)
+      highs++;
+    delay(1);
+  }
+  pinMode(pin, INPUT); // release the internal pull again
+  return highs >= 2;
+}
+
+// V11.00.19 (ported from the 12.00.x FD tree): which PCB is this? See BOARD_ID_PIN and
+// BOARD_CS1_SENSE_PIN in defs.h. Runs first in setup(), before setupIO() drives any pin,
+// so the CAN backend and pin-out can be chosen from it. Either check says "CAN FD board":
+//   1. the ID pin (IO4) pulled down by a 4k7 (only on a board that has it fitted)
+//   2. GPIO22 pulled UP by the board: FD board CAN1_CS with a 10k pull-up (R31); TWAI
+//      board CAN1_RS with a 10k pull-down (R26). Read against the internal pull-DOWN:
+//      FD ~2.7 V (HIGH), TWAI 0 V (LOW). Passive - nothing driven, warm reset reads the same.
+void readBoardRev()
+{
+  const bool idPinHigh = readPinMajority(BOARD_ID_PIN, INPUT_PULLUP);           // HIGH = no ID resistor
+  const bool cs1PulledUp = readPinMajority(BOARD_CS1_SENSE_PIN, INPUT_PULLDOWN); // HIGH = FD board's CS pull-up
+  if (!idPinHigh || cs1PulledUp)
+    boardRev = BOARD_REV_CANFD;
+  else
+    boardRev = BOARD_REV_TWAI;
+  DEBUG("Board revision: %u (ID pin %d %s, GPIO%d %s)", (unsigned)boardRev, BOARD_ID_PIN,
+        idPinHigh ? "floating" : "pulled down", BOARD_CS1_SENSE_PIN, cs1PulledUp ? "pulled up" : "pulled down");
+}
+
 void setupIO()
 {
-  // using the TCAN1044 for CAN control
-  pinMode(CAN0_RS, OUTPUT);   // gpio for controlling can_0 state - enabled or disabled
-  pinMode(CAN1_RS, OUTPUT);   // gpio for controlling can_0 slope - enabled or disabled
-  digitalWrite(CAN0_RS, LOW); // set chip enable
-  digitalWrite(CAN1_RS, LOW); // set chip enable
+  if (boardRev == BOARD_REV_TWAI)
+  {
+    // using the TCAN1044 for CAN control (rev 1 only - on the FD board these GPIOs
+    // are SPI chip selects and the STB pins belong to the MCP2518FDs)
+    pinMode(CAN0_RS, OUTPUT);   // gpio for controlling can_0 state - enabled or disabled
+    pinMode(CAN1_RS, OUTPUT);   // gpio for controlling can_0 slope - enabled or disabled
+    digitalWrite(CAN0_RS, LOW); // set chip enable
+    digitalWrite(CAN1_RS, LOW); // set chip enable
+  }
 
   pinMode(gpioHbIn, INPUT_PULLDOWN);    // gpio for handbrake in signal (pulldown so floating harness draws 0mA)
   pinMode(gpioBrakeIn, INPUT_PULLDOWN); // gpio for brake in signal (pulldown so floating harness draws 0mA)

@@ -242,6 +242,8 @@ static uint16_t lrMax(uint16_t a, uint16_t b) { return a > b ? a : b; }
 
 void setupCHS()
 {
+  if (boardRev == BOARD_REV_CANFD)
+    return; // V11.00.19: FD board - the MCP2518FD is set up by canFdSetup() in setupCAN()
   canInstallBus(0, CAN0_TX, CAN0_RX, &twaiBus0); // controller 0 = chassis
 }
 
@@ -1483,7 +1485,7 @@ static bool chsAnswerOpenHaldexRequest(const twai_message_t &m)
     resp.data[5] = (uint8_t)receivedHaldexEngagementRaw;    // applied engagement, raw
     resp.data[6] = (uint8_t)state.mode;                        // live mode, so a write reads back
     resp.data[7] = 0xAA;                                       // ISO-TP padding
-    canTransmit(twaiBus0, &resp);
+    canTransmit(CAN_BUS_0, &resp);
     return true; // consume - do NOT forward to Bus 1
   }
 
@@ -1519,7 +1521,7 @@ static bool chsAnswerOpenHaldexRequest(const twai_message_t &m)
     resp.data[5] = (uint8_t)slip[1];
     resp.data[6] = (uint8_t)slip[2];
     resp.data[7] = (uint8_t)slip[3];
-    canTransmit(twaiBus0, &resp);
+    canTransmit(CAN_BUS_0, &resp);
     return true;
   }
 
@@ -1562,7 +1564,7 @@ static bool chsAnswerOpenHaldexRequest(const twai_message_t &m)
       resp.data[6] = 0xAA;
       resp.data[7] = 0xAA;
     }
-    canTransmit(twaiBus0, &resp);
+    canTransmit(CAN_BUS_0, &resp);
     return true;
   }
   return false;
@@ -1585,7 +1587,7 @@ void parseCANChs(void *arg)
 
     // Block until at least one frame is available, then read any further
     // frames already queued by the ISR before blocking again.
-    if (twai_receive_v2(twaiBus0, &rxMessageChs, portMAX_DELAY) != ESP_OK)
+    if (!canReceive(CAN_BUS_0, rxMessageChs, portMAX_DELAY))
     {
       // Driver was stopped/uninstalled (e.g. light-sleep entry); back off and retry.
       vTaskDelay(pdMS_TO_TICKS(10));
@@ -1616,7 +1618,15 @@ void parseCANChs(void *arg)
       // V11.00.13 Land Rover (gen 46): the unit takes 0x795 on one of its CAN controllers and answers 0x79D
       // from the other; one physical bus is not proven (audit_landrover #13), so a 0x79D is taken from
       // EITHER of our buses while a Bus-1 read waits for it.
-      if (udsWebRespId != 0 && udsWebRxQueue != nullptr && rxMessageChs.identifier == udsWebRespId &&
+      if (udsWebRespId != 0 && rxMessageChs.identifier == udsWebRespId && udsLabOwnsRead && udsLabFdQueue != nullptr &&
+          haldexGeneration == GEN_LANDROVER_GEN4 && udsWebRespId == LR_DIAG_RESP)
+      {
+        // V11.00.19: the serial lab reads its replies as CanFdFrames (Land Rover 0x79D on Bus 0)
+        CanFdFrame labReply;
+        canFdFromTwai(rxMessageChs, labReply);
+        xQueueSend(udsLabFdQueue, &labReply, 0);
+      }
+      else if (udsWebRespId != 0 && udsWebRxQueue != nullptr && rxMessageChs.identifier == udsWebRespId &&
           (udsWebBus == 0 || (haldexGeneration == GEN_LANDROVER_GEN4 && udsWebRespId == LR_DIAG_RESP)))
       {
         if (xQueueSend(udsWebRxQueue, &rxMessageChs, 0) != pdTRUE)
@@ -1682,7 +1692,7 @@ void parseCANChs(void *arg)
           applyOemRpmSubstitute(rxMessageChs); // Land Rover: engine off, lock asked -> running rpm
         }
         txMessageHdx = rxMessageChs;
-        canTransmit(twaiBus1, &txMessageHdx);
+        canTransmit(CAN_BUS_1, &txMessageHdx);
         continue;
       }
 
@@ -1693,7 +1703,7 @@ void parseCANChs(void *arg)
         if (carFrameToHaldex(rxMessageChs)) // true only for the diagnostic IDs here
         {
           txMessageHdx = rxMessageChs;
-          canTransmit(twaiBus1, &txMessageHdx);
+          canTransmit(CAN_BUS_1, &txMessageHdx);
         }
         continue;
       }
@@ -1731,7 +1741,7 @@ void parseCANChs(void *arg)
         }
       }
       txMessageHdx = rxMessageChs;
-      canTransmit(twaiBus1, &txMessageHdx);
-    } while (twai_receive_v2(twaiBus0, &rxMessageChs, 0) == ESP_OK);
+      canTransmit(CAN_BUS_1, &txMessageHdx);
+    } while (canReceive(CAN_BUS_0, rxMessageChs, 0));
   }
 }

@@ -178,6 +178,8 @@ void readEEP() // function to read stored preferences into runtime variables
     pref.putUChar("sleepCal", sleepCalState);                  // save sleep auto-setup state
     pref.putUShort("sleepCalAvg", sleepCalAvgFps);             // save parked-bus average (fps)
     pref.putUChar("ledBrightness", ledBrightness);             // save LED brightness
+    pref.putUShort("fdArbKbps", canFdArbKbps);                 // V11.00.19: CAN FD board arbitration rate
+    pref.putUChar("fdDataX", canFdDataFactor);                 // V11.00.19: CAN FD board data-phase factor
     pref.putUShort("slipWheelbase", slipWheelbaseMm);                         // save vehicle wheelbase (mm)
     pref.putUShort("slipTrackFront", slipTrackFrontMm);                       // save vehicle front track (mm)
     pref.putUShort("slipTrackRear", slipTrackRearMm);                         // save vehicle rear track (mm)
@@ -248,6 +250,12 @@ void readEEP() // function to read stored preferences into runtime variables
     sleepCalState = pref.getUChar("sleepCal", SLEEP_CAL_NONE);              // load sleep auto-setup state
     sleepCalAvgFps = pref.getUShort("sleepCalAvg", 0);                      // load parked-bus average (fps)
     ledBrightness = pref.getUChar("ledBrightness", ledBrightnessDefault); // load LED brightness
+    canFdArbKbps = pref.getUShort("fdArbKbps", 500);       // V11.00.19: CAN FD board arbitration rate
+    canFdDataFactor = pref.getUChar("fdDataX", 4);         // V11.00.19: CAN FD board data-phase factor
+    if (canFdArbKbps < 125 || canFdArbKbps > 1000)
+      canFdArbKbps = 500;
+    if (canFdDataFactor < 1 || canFdDataFactor > 10)
+      canFdDataFactor = 4;
     slipWheelbaseMm = pref.getUShort("slipWheelbase", 2505);                     // load vehicle wheelbase (mm), default Audi TT Mk3
     slipTrackFrontMm = pref.getUShort("slipTrackFront", 1572);                  // load vehicle front track (mm), default Audi TT Mk3
     slipTrackRearMm = pref.getUShort("slipTrackRear", 1543);                    // load vehicle rear track (mm), default Audi TT Mk3
@@ -589,6 +597,8 @@ void writeEEP(void *arg) // task function to periodically write preferences
     pref.putUChar("sleepCal", sleepCalState);                  // write sleep auto-setup state
     pref.putUShort("sleepCalAvg", sleepCalAvgFps);             // write parked-bus average (fps)
     pref.putUChar("ledBrightness", ledBrightness);             // write LED brightness
+    pref.putUShort("fdArbKbps", canFdArbKbps);                 // V11.00.19: CAN FD board arbitration rate
+    pref.putUChar("fdDataX", canFdDataFactor);                 // V11.00.19: CAN FD board data-phase factor
     pref.putUShort("slipWheelbase", slipWheelbaseMm);                         // write vehicle wheelbase (mm)
     pref.putUShort("slipTrackFront", slipTrackFrontMm);                       // write vehicle front track (mm)
     pref.putUShort("slipTrackRear", slipTrackRearMm);                         // write vehicle rear track (mm)

@@ -34,7 +34,7 @@
 //                       (except to/from 21, which needs 250 kbit/s: saved + restart)
 //   SA <0|1>            isStandalone live (frame tasks resumed/suspended) - not persisted
 //   RXIDS / RXCLR       census of every CAN ID seen on Bus 1 (what the module sends)
-//   DIAGID <req> <rsp>  pin the UDS request/response pair (hex); DIAGID AUTO = by generation
+//   DIAGID <req> <rsp>  pin the UDS request/response pair (hex, > 7FF = 29-bit); DIAGID AUTO = by generation
 //   UDSRAW <hex bytes>  one UDS request to the module, reply as UDSR,<hex> (multi-frame ok)
 //   DTC                 ReadDTCInformation (0x19 02) -> DTCR lines + OK,DTC,<n>
 //   DTCCLR              ClearDiagnosticInformation (0x14 FF FF FF)
@@ -44,6 +44,13 @@
 //   TXMUTE <id> | ALL | CLR   drop the generation's own frame(s) (bench bisect / whole-set replay)
 //   MON <id..> | ALL | OFF    raw receive: RX,<bus>,<ms>,<id>,<dlc>,<hex> per frame (named IDs stay off the other bus)
 //   TX <id> <bytes> / TX0     one raw frame now on Bus 1 / Bus 0 - the host runs TP2.0 / ISO-TP / D2 itself
+//   ANALYZER <0|1>      1 = hand this USB port to Serial GVRET (V11.00.19; GVRET F1 7E or a reset hands it back)
+//   UDSFD <0|1>         lab UDS requests + flow control as CAN FD frames (CAN FD board); 8..62-byte requests then fit
+//   UDSTO <ms>          UDSRAW reply wait (default 1500)
+//   BOARD / FDSTAT      board revision (1 TWAI, 2 CAN FD) / MCP2518FD controller status
+//   FDRATE [kbps x]     CAN FD board bit rates (arbitration kbit/s, data-phase factor), saved
+//   FDTX <bus> <id> <bytes>   one raw frame, up to 64 bytes (> 8 = CAN FD, FD board only)
+//   FDMON <0|1|2|OFF>   every received frame as RX,<t_us>,<bus>,<id>,<ext>,<fd>,<len>,<hex>
 //   HELP                -> list of commands
 // Telemetry also carries an FB line per sample: the raw feedback frame the
 // per-generation decoder last accepted (0x118 / 0x137 / 0x2C0 ...), its age,
@@ -65,7 +72,7 @@
 
 static uint32_t labLogIntervalMs = 0; // 0 = telemetry off
 static uint32_t labLastEmitMs = 0;
-static char labLine[96];
+static char labLine[224]; // V11.00.19: was 96 - FDTX with a 64-byte payload is ~200 characters
 static uint8_t labLineLen = 0;
 // ---- Serial-lab UDS transactions (Bus 1, module under test) ----
 // One ISO-TP request/response against udsHaldexReqId/udsHaldexRespId. Replies
@@ -76,7 +83,7 @@ static uint8_t labLineLen = 0;
 // waits through 0x78 responsePending. Refuses to run while the live-diag
 // poller owns the channel: two testers interleaving on one ECU would give
 // answers attributed to the wrong question.
-static uint8_t labUdsBuf[256];
+static uint8_t labUdsBuf[512]; // V11.00.19: was 256 - a 0x23 read of 255 bytes plus header filled it exactly
 struct LabExtraFrame
 {
   uint32_t id;
@@ -114,6 +121,26 @@ static volatile uint8_t labMonCount = 0;  // explicit IDs in labMonIds (frames k
 static uint32_t labMonIds[LAB_MON_MAX] = {};
 static volatile uint32_t labMonDropped = 0;
 
+// ---- FDMON (V11.00.19, from the 12.00.x FD tree): every received frame, classic and CAN FD ----
+// RX,<t_us>,<bus>,<id hex>,<ext>,<fd>,<len>,<payload hex> - the format the Magna tools
+// (magna_mem_probe / magna_xcp_dump) parse. Taps queue (never print) from the receive
+// tasks, the lab task prints, so lines can't interleave with command replies. The queue
+// (~3.6 KB) is made the first time FDMON is switched on.
+#define LAB_FDMON_DEPTH 48
+struct LabFdMonFrame
+{
+  uint32_t us;
+  uint32_t id;
+  uint8_t bus;
+  uint8_t ext;
+  uint8_t fd;
+  uint8_t len;
+  uint8_t data[64];
+};
+static QueueHandle_t labFdMonQueue = nullptr;
+static volatile int8_t labFdMonBus = -1; // -1 off, 0 / 1 = that bus, 2 = both
+static volatile uint32_t labFdMonDropped = 0;
+
 // ---- Small helpers -------------------------------------------------------------
 
 static const char *labUdsErr(int rc)
@@ -124,7 +151,7 @@ static const char *labUdsErr(int rc)
   case -2: return "live-diag poller owns the channel - send UDS 0 first";
   case -3: return "no memory for rx queue";
   case -4: return "CAN transmit failed on Bus 1";
-  case -5: return "request must be 1..7 bytes";
+  case -5: return "request must be 1..7 bytes (8..62 need UDSFD 1 on the CAN FD board)";
   case -6: return "timeout (no reply on response ID)";
   default: return "unknown";
   }
@@ -181,10 +208,48 @@ static void labMonDrain()
   }
 }
 
+// Called from rxCensusRecord (can.cpp) for every received frame, both buses, both boards.
+void labFdMonTap(uint8_t bus, uint32_t id, bool extd, bool fd, uint8_t len, const uint8_t *data)
+{
+  const int8_t want = labFdMonBus;
+  if (want < 0 || labFdMonQueue == nullptr || analyzerSerial)
+    return;
+  if (want != 2 && want != (int8_t)bus)
+    return;
+  LabFdMonFrame f;
+  f.us = micros();
+  f.id = id;
+  f.bus = bus;
+  f.ext = extd ? 1 : 0;
+  f.fd = fd ? 1 : 0;
+  f.len = len > 64 ? 64 : len;
+  memcpy(f.data, data, f.len);
+  if (xQueueSend(labFdMonQueue, &f, 0) != pdTRUE)
+    labFdMonDropped = labFdMonDropped + 1;
+}
+
+static void labFdMonDrain()
+{
+  if (labFdMonQueue == nullptr)
+    return;
+  LabFdMonFrame f;
+  uint8_t budget = 32; // keep the command parser responsive under a flood
+  char line[200];
+  while (budget-- && xQueueReceive(labFdMonQueue, &f, 0) == pdTRUE)
+  {
+    int p = snprintf(line, sizeof(line), "RX,%lu,%u,%0*lX,%u,%u,%u,", (unsigned long)f.us, (unsigned)f.bus,
+                     f.ext ? 8 : 3, (unsigned long)f.id, (unsigned)f.ext, (unsigned)f.fd, (unsigned)f.len);
+    for (uint8_t i = 0; i < f.len && p < (int)sizeof(line) - 3; i++)
+      p += snprintf(line + p, sizeof(line) - p, "%02X", f.data[i]);
+    line[p++] = '\n';
+    Serial.write((const uint8_t *)line, p);
+  }
+}
+
 // Parse "22 F1 87" or "22F187" into bytes. Returns count, 0 on a bad token.
 static size_t labParseHexBytes(const char *s, uint8_t *out, size_t cap)
 {
-  char buf[64];
+  char buf[160]; // V11.00.19: was 64 (32 bytes) - an FD request / FDTX payload is up to 64 bytes
   size_t k = 0;
   for (; *s && k < sizeof(buf) - 1; s++)
     if (*s != ' ' && *s != ',')
@@ -192,6 +257,8 @@ static size_t labParseHexBytes(const char *s, uint8_t *out, size_t cap)
   buf[k] = '\0';
   if (k == 0 || (k & 1))
     return 0;
+  if (k / 2 > cap)
+    return 0; // V11.00.19: more bytes than the caller takes - refuse, never truncate silently
   size_t n = 0;
   for (size_t i = 0; i < k && n < cap; i += 2)
   {
@@ -335,11 +402,48 @@ static void labPrintStat(const char *tag)
 // Serial-lab UDS transactions (Bus 1, module under test)
 // ---------------------------------------------------------------------------
 
+// V11.00.19 (ported from the 12.00.x FD tree, extended): replies are read as whole
+// CanFdFrames (udsLabFdQueue), filled by the classic tap in HDX.cpp and by the FD path
+// in can.cpp, so a unit that answers in CAN FD format (MQB evo / Magna 08E) works.
+// ISO-TP layouts handled (ISO 15765-2):
+//   single frame  classic:  b0 = 0x0N (N bytes follow)
+//                 CAN FD :  b0 = 0x00, b1 = length, data from b2 (frames > 8 bytes)
+//   first frame   b0 = 0x1H, b1 = L (12-bit total length), data from b2
+//                 (b0..b1 = 0x1000 means a 32-bit length in b2..b5, data from b6)
+//   consecutive   b0 = 0x2n, data from b1 to the end of the frame
+// Requests: 1..7 bytes as a classic single frame; 8..62 bytes as a CAN FD single frame
+// (UDSFD 1 on the CAN FD board). IDs above 0x7FF go out as 29-bit frames.
+static uint32_t labUdsRawTimeoutMs = 1500; // UDSRAW reply wait, ms (UDSTO changes it for address scans)
+#define LAB_UDS_REQ_MAX 62                 // longest CAN FD single frame (64 - 2 PCI bytes)
+
+static bool labUdsFdReady()
+{
+  return udsLabSendFd && canFdActive();
+}
+
+// One diagnostic frame (request or flow control) on Bus 1 to the request ID. `data`
+// holds `len` bytes, already padded with 0xAA up to a legal CAN FD length when > 8.
+static bool labUdsSendFrame(const uint8_t *data, uint8_t len)
+{
+  CanFdFrame f;
+  memset(&f, 0, sizeof(f));
+  f.id = udsHaldexReqId;
+  f.ext = (udsHaldexReqId > 0x7FF) ? 1 : 0;
+  f.len = len;
+  memcpy(f.data, data, len);
+  if (labUdsFdReady())
+  {
+    f.fd = 1; // CAN FD format, like the evo units' own frames
+    f.brs = (canFdDataFactor > 1) ? 1 : 0;
+  }
+  return canTransmitFd(CAN_BUS_1, f);
+}
+
 static int labUdsTransact(const uint8_t *req, size_t reqLen, uint8_t *rsp, size_t cap,
                           size_t &rspLen, uint32_t timeoutMs)
 {
   rspLen = 0;
-  if (reqLen == 0 || reqLen > 7)
+  if (reqLen == 0 || reqLen > LAB_UDS_REQ_MAX || (reqLen > 7 && !labUdsFdReady()))
     return -5;
   udsManualLastMs = millis(); // V11.00.10: the Ford live poll stands down while the lab drives the module
   {
@@ -352,37 +456,49 @@ static int labUdsTransact(const uint8_t *req, size_t reqLen, uint8_t *rsp, size_
     return -1; // web read in flight
   if (udsPollActive)
     return -2; // live-diag poller owns the channel (UDS 0 first)
-  if (udsWebRxQueue == nullptr)
-    udsWebRxQueue = xQueueCreate(8, sizeof(twai_message_t));
-  if (udsWebRxQueue == nullptr)
+  if (udsLabFdQueue == nullptr)
+    udsLabFdQueue = xQueueCreate(8, sizeof(CanFdFrame));
+  if (udsLabFdQueue == nullptr)
     return -3;
-  xQueueReset(udsWebRxQueue);
+  xQueueReset(udsLabFdQueue);
   udsWebBus = 1;
+  udsLabOwnsRead = true;
   udsWebRespId = udsHaldexRespId;
 
-  twai_message_t m{};
-  m.identifier = udsHaldexReqId;
-  m.data_length_code = 8;
-  m.data[0] = (uint8_t)reqLen; // SF PCI
-  memcpy(&m.data[1], req, reqLen);
-  for (size_t i = reqLen + 1; i < 8; i++)
-    m.data[i] = 0xAA;
-  if (!canTransmit(twaiBus1, &m))
+  uint8_t out[64];
+  memset(out, 0xAA, sizeof(out));
+  uint8_t outLen = 8;
+  if (reqLen <= 7)
+  {
+    out[0] = (uint8_t)reqLen; // classic SF PCI
+    memcpy(&out[1], req, reqLen);
+  }
+  else
+  {
+    out[0] = 0x00; // CAN FD SF escape: length in byte 1
+    out[1] = (uint8_t)reqLen;
+    memcpy(&out[2], req, reqLen);
+    outLen = canFdPadLen((uint8_t)(reqLen + 2));
+  }
+  if (!labUdsSendFrame(out, outLen))
   {
     udsWebRespId = 0;
+    udsLabOwnsRead = false;
     return -4;
   }
 
   int rc = -6; // timeout unless something lands
   uint32_t deadline = millis() + timeoutMs;
-  twai_message_t f;
-  uint16_t total = 0;
-  size_t got = 0;
+  CanFdFrame f;
+  uint32_t total = 0; // total length of a multi-frame answer
+  size_t got = 0;     // bytes of it collected so far
   bool multi = false;
   while ((int32_t)(deadline - millis()) > 0)
   {
     const uint32_t rem = deadline - millis();
-    if (xQueueReceive(udsWebRxQueue, &f, pdMS_TO_TICKS(rem < 50 ? rem : 50)) != pdTRUE)
+    if (xQueueReceive(udsLabFdQueue, &f, pdMS_TO_TICKS(rem < 50 ? rem : 50)) != pdTRUE)
+      continue;
+    if (f.len == 0)
       continue;
     const uint8_t pci = f.data[0] & 0xF0;
     if (!multi)
@@ -390,36 +506,46 @@ static int labUdsTransact(const uint8_t *req, size_t reqLen, uint8_t *rsp, size_
       if (pci == 0x00)
       {
         size_t n = f.data[0] & 0x0F;
-        if (n >= 3 && f.data[1] == 0x7F && f.data[3] == 0x78)
+        size_t first = 1; // index of the first data byte
+        if (n == 0 && f.len > 8)
+        {
+          n = f.data[1]; // CAN FD single frame: length in byte 1
+          first = 2;
+        }
+        if (first + n > f.len)
+          n = f.len - first; // never read past the frame
+        if (n >= 3 && f.data[first] == 0x7F && f.data[first + 2] == 0x78)
         {
           deadline = millis() + timeoutMs; // responsePending - the real answer follows
           continue;
         }
         if (n > cap)
           n = cap;
-        memcpy(rsp, &f.data[1], n);
+        memcpy(rsp, &f.data[first], n);
         rspLen = n;
         rc = 0;
         break;
       }
       if (pci == 0x10)
       {
-        total = (uint16_t)(((f.data[0] & 0x0F) << 8) | f.data[1]);
-        size_t n = total < 6 ? total : 6;
+        total = ((uint32_t)(f.data[0] & 0x0F) << 8) | f.data[1];
+        size_t first = 2;
+        if (total == 0 && f.len >= 6)
+        {
+          // escape: 32-bit length in bytes 2..5
+          total = ((uint32_t)f.data[2] << 24) | ((uint32_t)f.data[3] << 16) | ((uint32_t)f.data[4] << 8) | f.data[5];
+          first = 6;
+        }
+        size_t n = f.len > first ? f.len - first : 0;
+        if (n > total)
+          n = total;
         if (n > cap)
           n = cap;
-        memcpy(rsp, &f.data[2], n);
+        memcpy(rsp, &f.data[first], n);
         got = n;
         multi = true;
-        twai_message_t fc{};
-        fc.identifier = udsHaldexReqId;
-        fc.data_length_code = 8;
-        fc.data[0] = 0x30; // CTS
-        fc.data[1] = 0x00; // BS: all
-        fc.data[2] = 0x00; // STmin 0
-        for (uint8_t i = 3; i < 8; i++)
-          fc.data[i] = 0xAA;
-        canTransmit(twaiBus1, &fc);
+        uint8_t fc[8] = {0x30, 0x00, 0x00, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA}; // CTS, BS all, STmin 0
+        labUdsSendFrame(fc, 8);
         if (got >= total || got >= cap)
         {
           rspLen = got;
@@ -432,9 +558,10 @@ static int labUdsTransact(const uint8_t *req, size_t reqLen, uint8_t *rsp, size_
     }
     if (pci != 0x20)
       continue;
-    size_t n = (size_t)total - got;
-    if (n > 7)
-      n = 7;
+    // consecutive frame: data from byte 1 to the end of the frame (7 classic, up to 63 FD)
+    size_t n = f.len - 1;
+    if (got + n > total)
+      n = total - got;
     if (got + n > cap)
       n = cap - got;
     memcpy(rsp + got, &f.data[1], n);
@@ -447,6 +574,7 @@ static int labUdsTransact(const uint8_t *req, size_t reqLen, uint8_t *rsp, size_
     }
   }
   udsWebRespId = 0;
+  udsLabOwnsRead = false;
   return rc;
 }
 
@@ -561,7 +689,7 @@ static void labExtraSend(uint32_t now)
       in[n++] = (uint8_t)e.magic;
       m.data[0] = crc8Autosar(in, n);
     }
-    canTransmit(twaiBus1, &m);
+    canTransmit(CAN_BUS_1, &m);
   }
 }
 
@@ -1014,6 +1142,27 @@ static void labHandleLine(char *line)
     labSetStandalone(v != 0);
     Serial.printf("OK,SA,%u\n", (unsigned)(isStandalone ? 1 : 0));
   }
+  else if (strcmp(line, "ANALYZER") == 0)
+  {
+    // V11.00.19: ANALYZER 1 hands this USB port to Serial GVRET (SavvyCAN / HaldexTool) -
+    // the same as the web UI's "Serial analyzer" switch, without the web UI. Not saved
+    // (analyzerSerial never is): GVRET command F1 7E, or a reset, hands the port back to
+    // this lab. Standalone frames keep running. ANALYZER 0 is accepted (already the lab).
+    // No argument: OK,ANALYZER,<serial>,<wifi>,<frames dropped by the analyzer queue>
+    if (!labArgInt(arg, v))
+    {
+      Serial.printf("OK,ANALYZER,%u,%u,%lu\n", (unsigned)(analyzerSerial ? 1 : 0), (unsigned)(analyzerMode ? 1 : 0),
+                    (unsigned long)analyzerDroppedFrames());
+      return;
+    }
+    Serial.printf("OK,ANALYZER,%u\n", (unsigned)(v ? 1 : 0));
+    Serial.flush();
+    if (v)
+    {
+      labLogIntervalMs = 0; // no telemetry lines into the binary stream
+      setAnalyzerSerialMode(true);
+    }
+  }
   else if (strcmp(line, "RXIDS") == 0)
   {
     // Every CAN ID seen on Bus 1 since boot / RXCLR. In standalone that is
@@ -1062,7 +1211,8 @@ static void labHandleLine(char *line)
     *a2++ = '\0';
     const uint32_t rq = (uint32_t)strtoul(arg, nullptr, 16);
     const uint32_t rs = (uint32_t)strtoul(a2, nullptr, 16);
-    if (rq == 0 || rs == 0 || rq > 0x7FF || rs > 0x7FF) { Serial.println("ERR,DIAGID ids must be 001..7FF"); return; }
+    // V11.00.19: IDs above 7FF go out as 29-bit frames (Magna 08E 1C4000CC / 17FC00CC, Volvo D2 ...)
+    if (rq == 0 || rs == 0 || rq > 0x1FFFFFFF || rs > 0x1FFFFFFF) { Serial.println("ERR,DIAGID ids must be 001..1FFFFFFF"); return; }
     udsHaldexReqId = rq;
     udsHaldexRespId = rs;
     udsIdsManual = true;
@@ -1070,10 +1220,138 @@ static void labHandleLine(char *line)
   }
   else if (strcmp(line, "UDSRAW") == 0)
   {
-    uint8_t req[7];
+    uint8_t req[LAB_UDS_REQ_MAX];
     const size_t n = labParseHexBytes(arg, req, sizeof(req));
-    if (n == 0) { Serial.println("ERR,UDSRAW needs 1..7 hex bytes e.g. 22 F1 87"); return; }
-    labUdsRawCmd(req, n, 1500);
+    if (n == 0) { Serial.println("ERR,UDSRAW needs 1..7 hex bytes e.g. 22 F1 87 (up to 62 with UDSFD 1 on the CAN FD board)"); return; }
+    labUdsRawCmd(req, n, labUdsRawTimeoutMs);
+  }
+  else if (strcmp(line, "UDSFD") == 0)
+  {
+    // UDSFD <0|1> (V11.00.19): lab diagnostic requests + flow control as classic frames
+    // (0, default) or as CAN FD frames (1, CAN FD board only). The MQB evo / Magna units
+    // send all their own frames in CAN FD format and may only answer FD requests.
+    if (labArgInt(arg, v))
+    {
+      if (v != 0 && boardRev != BOARD_REV_CANFD) { Serial.println("ERR,UDSFD needs the CAN FD board"); return; }
+      udsLabSendFd = (v != 0);
+    }
+    Serial.printf("OK,UDSFD,%u\n", (unsigned)(udsLabSendFd ? 1 : 0));
+  }
+  else if (strcmp(line, "UDSTO") == 0)
+  {
+    // UDSTO <ms> (V11.00.19): how long UDSRAW waits for an answer. 1500 by default; an
+    // address scan sets ~150 (a VW module answers TesterPresent within 50 ms).
+    if (!labArgInt(arg, v)) { Serial.printf("OK,UDSTO,%lu\n", (unsigned long)labUdsRawTimeoutMs); return; }
+    if (v < 50 || v > 5000) { Serial.println("ERR,UDSTO range 50..5000 ms"); return; }
+    labUdsRawTimeoutMs = (uint32_t)v;
+    Serial.printf("OK,UDSTO,%lu\n", (unsigned long)labUdsRawTimeoutMs);
+  }
+  else if (strcmp(line, "BOARD") == 0)
+  {
+    // OK,BOARD,<rev>,PIN,<id pin>,FD,<active>,<arb kbps>,<data factor>   (rev 1 = TWAI, 2 = CAN FD)
+    Serial.printf("OK,BOARD,%u,PIN,%d,FD,%u,%u,%u\n", (unsigned)boardRev, BOARD_ID_PIN,
+                  (unsigned)(canFdActive() ? 1 : 0), (unsigned)canFdArbKbps, (unsigned)canFdDataFactor);
+  }
+  else if (strcmp(line, "FDSTAT") == 0)
+  {
+    // FDS,<bus>,<up>,<begin err>,<mode>,<tec>,<rec>,<trec flags hex>,<hw rx ovf>,<drv rx peak>,
+    //     <drv tx count>,<drv tx peak>,<tx drops>,<rx frames>,<rx fd frames>
+    for (uint8_t b = 0; b < 2; b++)
+    {
+      CanFdStatus st;
+      if (!canFdGetStatus(b, st)) { Serial.printf("FDS,%u,0,-,-,-,-,-,-,-,-,-,-,-,-\n", (unsigned)b); continue; }
+      Serial.printf("FDS,%u,%u,0x%lX,%u,%u,%u,0x%02lX,%u,%lu,%lu,%lu,%lu,%lu,%lu\n",
+                    (unsigned)b, (unsigned)(st.up ? 1 : 0), (unsigned long)st.beginError, (unsigned)st.mode,
+                    (unsigned)((st.trec >> 8) & 0xFF), (unsigned)(st.trec & 0xFF),
+                    (unsigned long)((st.trec >> 16) & 0x3F), (unsigned)st.hwRxOverflow,
+                    (unsigned long)st.drvRxPeak, (unsigned long)st.drvTxCount, (unsigned long)st.drvTxPeak,
+                    (unsigned long)st.txDrops, (unsigned long)st.rxFrames, (unsigned long)st.rxFdFrames);
+    }
+    CanFdStatus st0;
+    canFdGetStatus(0, st0);
+    Serial.printf("OK,FDSTAT,%u,%lu,%lu\n", (unsigned)(canFdActive() ? 1 : 0),
+                  (unsigned long)st0.arbKbps, (unsigned long)st0.dataKbps);
+  }
+  else if (strcmp(line, "FDRATE") == 0)
+  {
+    // FDRATE [arb_kbps data_factor]: report, or re-time both MCP2518FDs live (saved).
+    while (*arg == ' ') arg++;
+    if (*arg == '\0')
+    {
+      Serial.printf("OK,FDRATE,%u,%u,%u\n", (unsigned)canFdArbKbps, (unsigned)canFdDataFactor,
+                    (unsigned)(canFdActive() ? 1 : 0));
+      return;
+    }
+    char *a2 = arg; while (*a2 && *a2 != ' ') a2++;
+    if (*a2 != ' ') { Serial.println("ERR,FDRATE needs <arb kbps> <data factor>"); return; }
+    *a2++ = '\0';
+    const int kbps = atoi(arg), fac = atoi(a2);
+    if (kbps < 125 || kbps > 1000 || fac < 1 || fac > 10) { Serial.println("ERR,FDRATE range: kbps 125..1000, factor 1..10"); return; }
+    if (boardRev != BOARD_REV_CANFD) { Serial.println("ERR,FDRATE needs the CAN FD board"); return; }
+    canFdArbKbps = (uint16_t)kbps;
+    canFdDataFactor = (uint8_t)fac; // saved by the EEPROM task
+    const bool ok = canFdRestart(canFdArbKbps, canFdDataFactor);
+    canBusSpeedKbps = canFdArbKbps; // what GVRET bus info reports
+    Serial.printf("OK,FDRATE,%u,%u,%u\n", (unsigned)canFdArbKbps, (unsigned)canFdDataFactor, (unsigned)(ok ? 1 : 0));
+  }
+  else if (strcmp(line, "FDTX") == 0)
+  {
+    // FDTX <bus> <hexid> <hexbytes> - one raw frame now; > 8 bytes goes out as CAN FD
+    // (padded to a legal length with 00). id > 7FF = 29-bit. TWAI board: 0..8 bytes only.
+    while (*arg == ' ') arg++;
+    char *a2 = arg; while (*a2 && *a2 != ' ') a2++;
+    if (*a2 != ' ') { Serial.println("ERR,FDTX needs <bus> <hexid> <hexbytes>"); return; }
+    *a2++ = '\0';
+    while (*a2 == ' ') a2++;
+    char *a3 = a2; while (*a3 && *a3 != ' ') a3++;
+    if (*a3 == ' ') *a3++ = '\0';
+    const int bus = atoi(arg);
+    if (bus < 0 || bus > 1) { Serial.println("ERR,FDTX bus must be 0 or 1"); return; }
+    CanFdFrame f;
+    memset(&f, 0, sizeof(f));
+    f.id = (uint32_t)strtoul(a2, nullptr, 16);
+    if (f.id == 0 || f.id > 0x1FFFFFFF) { Serial.println("ERR,FDTX bad id"); return; }
+    f.ext = (f.id > 0x7FF) ? 1 : 0;
+    size_t n = 0;
+    while (*a3 == ' ') a3++;
+    if (*a3)
+    {
+      n = labParseHexBytes(a3, f.data, 64);
+      if (n == 0) { Serial.println("ERR,FDTX 0..64 data bytes"); return; }
+    }
+    f.len = canFdPadLen((uint8_t)n);
+    if (f.len > 8)
+    {
+      if (boardRev != BOARD_REV_CANFD) { Serial.println("ERR,FDTX > 8 bytes needs the CAN FD board"); return; }
+      f.fd = 1;
+      f.brs = (canFdDataFactor > 1) ? 1 : 0;
+    }
+    const bool ok = canTransmitFd((uint8_t)bus, f);
+    Serial.printf("%s,FDTX,%d,%lX,%u,%u\n", ok ? "OK" : "ERR", bus, (unsigned long)f.id, (unsigned)f.len, (unsigned)f.fd);
+  }
+  else if (strcmp(line, "FDMON") == 0)
+  {
+    // FDMON <0|1|2|OFF>: stream every received frame (classic + CAN FD) as text - a
+    // candump-style log that needs no SavvyCAN. 0 = chassis, 1 = Haldex / diff, 2 = both.
+    //   RX,<t_us>,<bus>,<id>,<ext>,<fd>,<len>,<hex>
+    // No argument: OK,FDMON,<bus or -1>,<dropped>
+    while (*arg == ' ') arg++;
+    if (*arg == '\0') { Serial.printf("OK,FDMON,%d,%lu\n", (int)labFdMonBus, (unsigned long)labFdMonDropped); return; }
+    if (strncasecmp(arg, "OFF", 3) == 0)
+    {
+      labFdMonBus = -1;
+      if (labFdMonQueue) xQueueReset(labFdMonQueue);
+      Serial.println("OK,FDMON,OFF");
+      return;
+    }
+    if (!labArgInt(arg, v) || v < 0 || v > 2) { Serial.println("ERR,FDMON needs 0|1|2|OFF"); return; }
+    if (labFdMonQueue == nullptr)
+      labFdMonQueue = xQueueCreate(LAB_FDMON_DEPTH, sizeof(LabFdMonFrame));
+    if (labFdMonQueue == nullptr) { Serial.println("ERR,FDMON no memory"); return; }
+    xQueueReset(labFdMonQueue);
+    labFdMonDropped = 0;
+    labFdMonBus = (int8_t)v;
+    Serial.printf("OK,FDMON,%d\n", (int)labFdMonBus);
   }
   else if (strcmp(line, "DTC") == 0)
   {
@@ -1195,7 +1473,7 @@ static void labHandleLine(char *line)
     m.data_length_code = (uint8_t)n;
     memcpy(m.data, b, n);
     const bool bus0 = (line[2] == '0');
-    if (!canTransmit(bus0 ? twaiBus0 : twaiBus1, &m)) { Serial.println("ERR,TX transmit failed"); return; }
+    if (!canTransmit(bus0 ? CAN_BUS_0 : CAN_BUS_1, &m)) { Serial.println("ERR,TX transmit failed"); return; }
     Serial.println("OK,TX");
   }
   else if (strcmp(line, "HELP") == 0)
@@ -1203,7 +1481,8 @@ static void labHandleLine(char *line)
     Serial.println("OK,HELP,PING GET LOG CEIL FLOOR FIXHUNT QBIT MODE CF"
                    " BPKFLOOR SLEWIST SLEWSOLF TRAEG SCHUB STATUS FORCEIST FORCESOLF"
                    " WSFREEZE WSBASE WSDITHER WSFRONT WSLR UDS BLOCKS BLOCK OVR OVRS OVRCLR DANGER DANGERNM"
-                   " GEN SA RXIDS RXCLR DIAGID UDSRAW DTC DTCCLR SESS TP TXADD TXDEL TXCLR TXS TXMUTE MON TX TX0 HELP");
+                   " GEN SA ANALYZER RXIDS RXCLR DIAGID UDSRAW UDSFD UDSTO DTC DTCCLR SESS TP TXADD TXDEL TXCLR TXS TXMUTE MON TX TX0"
+                   " BOARD FDSTAT FDRATE FDTX FDMON HELP");
   }
   else
   {
@@ -1224,7 +1503,7 @@ static void serialLabTask(void *arg)
       continue;
     }
 
-    while (Serial.available())
+    while (!analyzerSerial && Serial.available()) // ANALYZER 1: whatever follows belongs to GVRET
     {
       const char c = (char)Serial.read();
       if (c == '\r')
@@ -1247,6 +1526,7 @@ static void serialLabTask(void *arg)
       labExtraSend(millis());
 
     labMonDrain();
+    labFdMonDrain();
 
     if (labLogIntervalMs > 0)
     {
@@ -1259,7 +1539,7 @@ static void serialLabTask(void *arg)
     }
 
     // 1 ms while MON is on: a TP2.0 / ISO-TP host answers flow control and ACKs through this loop.
-    vTaskDelay((labMonAll || labMonCount) ? 1 : (10 / portTICK_PERIOD_MS));
+    vTaskDelay((labMonAll || labMonCount || labFdMonBus >= 0) ? 1 : (10 / portTICK_PERIOD_MS));
   }
 }
 
