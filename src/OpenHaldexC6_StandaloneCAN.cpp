@@ -1,12 +1,13 @@
 #include <OpenHaldexC6_StandaloneCAN.h>
 #include <OpenHaldexC6_Calculations.h>
+#include <OpenHaldexC6_can.h> // canSendQuiet (V11.00.19: TWAI or MCP2518FD by board)
 
 // The frames built here are "ours" (V11.00.7, both modes): a frame-edit block
 // ON sends our whole frame and can.cpp holds the car's copy of that ID back;
 // OFF sends nothing here and the car's own frame (if it sends one) goes
 // through untouched. Frames that are not listed as blocks for the active
 // generation always send. Every Haldex-bus transmit goes through
-// standaloneTx() instead of calling twai_transmit_v2 directly.
+// standaloneTx() instead of calling canSendQuiet directly.
 
 // =============================================================================
 // Volvo / SAAB standalone tables and state (V11.00.7: moved up from the middle
@@ -196,7 +197,7 @@ static bool volvoP1NetworkHeartbeat = false; // 0x1BE0493C page 01 bytes 6-7: 02
 
 // Gen1 Standalone Frames
 // Synthesises the minimum PQ messages the haldex needs while no donor chassis bus is
-// present. All frames go out on the haldex bus (twaiBus1).
+// present. All frames go out on the haldex bus (CAN_BUS_1).
 
 // The 02D keeps the LAST Bremse_4 byte 0 it received until power-off (lockpath_gen1_02d.md F1:
 // E062 is only written by the RX copy and init; 0x1308c reads it with no presence test). So when
@@ -217,7 +218,7 @@ static uint32_t gen1ReleaseLastMs = 0;
 // content so it never logs a false "missing message" fault - its own genuine
 // protections (over-temperature, limp, lamp) are left alone and reported.
 // Replays steering (LW_1) from a 16-step capture (lws2[]).
-// All frames go out on the haldex bus (twaiBus1).
+// All frames go out on the haldex bus (CAN_BUS_1).
 // V11.00.13 per-byte tags: [KM msg.signal scale] = vw_pq.dbc (PQ35/46 KMatrix
 // naming), [REA ...] = what the 0BR's own code does with the byte - sources
 // leaf_trace/audit_gen4_0br.md (overrules) + spec_gen4_0br.md §3 (bytes read,
@@ -733,7 +734,7 @@ static void kugaReleaseTestChannel()
   f.extd = 0;
   f.data_length_code = 5; // b0-b4 = 00 [KM -] [REA #28: 8V41 b0 bits 0-1 = 0 -> F106F = 0 (normal), F1042 = 0, b0[5:2] = 0 no sub-mode;
                           //  9V4N #66: cmd b0[5:2] = 0 -> F13F2 = 0, and it auto-releases after ~100 cycles without 0x6F1 anyway]
-  twai_transmit_v2(twaiBus1, &f, 0);
+  canSendQuiet(CAN_BUS_1, &f, 0);
   kugaReleaseLeft--;
 }
 
@@ -891,7 +892,7 @@ static void standaloneTx(twai_message_t &f)
   }
 
   noteOurFrame(f); // V11.00.7: Long Learn reports our bytes next to the car's
-  if (twai_transmit_v2(twaiBus1, &f, 0) == ESP_OK)
+  if (canSendQuiet(CAN_BUS_1, &f, 0))
   {
     analyzerQueueFrame(f, 1); // SavvyCAN: our frames show on bus 1 next to the Haldex's replies (no-op when not logging)
   }
@@ -921,7 +922,7 @@ void Gen1_releaseCeiling(bool ceilingStillOurs)
   f.data[0] = 0x00; // [KM Bremse_4.ABS_Vorgabewert_mitte_Kupplungs] [REA lockpath_gen1_02d §9/F1: b0 < 0x7F = no ceiling]
   f.data[1] = 0x00; // [KM Bremse_4.ABS_Vorgabewert_hinten_Kupplung] [REA spec_gen1_02d §3: not read]
   f.data[2] = 0x00; // [KM Bremse_4.Einheit_Kupplungssteifigkeit b2.0] [REA spec_gen1_02d §3: not read]
-  twai_transmit_v2(twaiBus1, &f, 0); // direct: the Bremse_4 block may be off, and Stock sends nothing else
+  canSendQuiet(CAN_BUS_1, &f, 0); // direct: the Bremse_4 block may be off, and Stock sends nothing else
   gen1ReleaseLastMs = millis();
   gen1ReleaseLeft--;
 }
@@ -1090,7 +1091,7 @@ void Gen1_frames1000()
 
 // Gen2 Standalone Frames (PQ - VW Touran/early Audi etc.)
 // Richer than Gen1: needs steering-angle (LW_1), Kombi_1, and several brake-side frames.
-// All transmitted on the haldex bus (twaiBus1).
+// All transmitted on the haldex bus (CAN_BUS_1).
 // V11.00.0 (OEM code: documents/haldex-binaries/leaf_trace/spec_gen2_7h0.md §5):
 //   - lock request = Bremse_4 (0x2A0) byte 0 (0x7F open .. 0xFD full), with Motor_1 held
 //     at full demand and a little front-wheel slip while lock is wanted (gen2DemandValue).
@@ -1786,7 +1787,7 @@ void Gen41_frames10()
   frame.data[5] = 0x00;
   frame.data[6] = 0x00;
   frame.data[7] = 0x64;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
   gen41ThrottleArc = (uint8_t)((gen41ThrottleArc + 1) & 0x3);
 
   // 0x0F1 - PPEI Brake Apply Status (10 ms), BSM TX
@@ -1803,7 +1804,7 @@ void Gen41_frames10()
   frame.data[3] = 0x40;
   frame.data[4] = 0x00;
   frame.data[5] = 0x00;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
   gen41BrakeArc = (uint8_t)((gen41BrakeArc + 1) & 0x3);
 
   gen41Seq = (uint8_t)((gen41Seq + 1) & 0x3);
@@ -1893,7 +1894,7 @@ void Gen41_frames20()
   frame.data[5] = 0x06;
   frame.data[6] = static_cast<uint8_t>(gen41Frame1e9Counter << 5);
   frame.data[7] = 0x00;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
   gen41Frame1e9Counter = static_cast<uint8_t>((gen41Frame1e9Counter + 1U) & 0x03U);
 
   // 0x1F5 - PPEI Transmission General Status 2 (spec 25 ms), TCM TX
@@ -1907,7 +1908,7 @@ void Gen41_frames20()
   frame.data[5] = 0x00;
   frame.data[6] = 0x01;
   frame.data[7] = 0x0F;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
 
   // 0x234 (Bus1) - Insignia-specific rolling counter frame
   frame.identifier = 0x234;
@@ -1945,7 +1946,7 @@ void Gen41_frames25()
     frame.data[4] = 0x00;
     frame.data[5] = 0x00;
     frame.data[6] = 0x00;
-    twai_transmit_v2(twaiBus0, &frame, 0);
+    canSendQuiet(CAN_BUS_0, &frame, 0);
     gen41Frame2f9Counter = static_cast<uint8_t>((gen41Frame2f9Counter + 1U) & 0x1FU);
   }
 
@@ -1962,7 +1963,7 @@ void Gen41_frames25()
   frame.data[5] = 0x00;
   frame.data[6] = 0xFE;
   frame.data[7] = tempCounter;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
 
   // 0x191 (Bus0) - EngineData, OEM 23ms cadence
   frame.identifier = 0x191;
@@ -1977,7 +1978,7 @@ void Gen41_frames25()
   frame.data[5] = 0xAA;
   frame.data[6] = 0x00;
   frame.data[7] = 0x17;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
 
   // 0x1C5 (Bus0) - PPEI Driver Intended Axle Torque Status (spec 25ms), ECM TX
   {
@@ -1993,7 +1994,7 @@ void Gen41_frames25()
     frame.data[5] = 0xAF;
     frame.data[6] = 0x00;
     frame.data[7] = 0x00;
-    twai_transmit_v2(twaiBus0, &frame, 0);
+    canSendQuiet(CAN_BUS_0, &frame, 0);
   }
 
   // 0x330 (Bus1) - Insignia inertial/accel sensor, OEM ~25-30ms cadence
@@ -2035,7 +2036,7 @@ void Gen41_frames100()
     frame.data[5] = 0x00;
     frame.data[6] = gen41Frame230B6[idx];
     frame.data[7] = gen41Frame230B7[idx];
-    twai_transmit_v2(twaiBus0, &frame, 0);
+    canSendQuiet(CAN_BUS_0, &frame, 0);
   }
 
   // 0x348 (Bus0) — OEM 101 ms cadence. DLC=5.
@@ -2046,7 +2047,7 @@ void Gen41_frames100()
   frame.data[2] = 0x00;
   frame.data[3] = 0x00;
   frame.data[4] = 0x1B;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
 
   // 0x34A (Bus0) — OEM 103 ms cadence. DLC=5.
   frame.identifier = 0x34A;
@@ -2056,7 +2057,7 @@ void Gen41_frames100()
   frame.data[2] = 0x00;
   frame.data[3] = 0x00;
   frame.data[4] = 0x1B;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
 
   // 0x1F1 - PPEI Platform General Status (100 ms), BCM/GW TX
   frame.identifier = 0x1F1;
@@ -2069,7 +2070,7 @@ void Gen41_frames100()
   frame.data[5] = 0x00;
   frame.data[6] = 0x00;
   frame.data[7] = 0x7A;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
 
   // 0x17D (Bus0) — GMW8762 "Antilock_Brake_and_TC_Status_HS" (100ms), EBCM TX
   frame.identifier = 0x17D;
@@ -2082,7 +2083,7 @@ void Gen41_frames100()
   frame.data[3] = 0xFF;
   frame.data[4] = 0x00;
   frame.data[5] = 0x00;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
 }
 
 void Gen41_frames200()
@@ -2104,7 +2105,7 @@ void Gen41_frames200()
   frame.data[5] = 0x30;
   frame.data[6] = 0x00;
   frame.data[7] = 0x80;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
 
   // 0x135 (Bus0) - ECMPRDNL: Transmission PRNDL gear position & ESP button
   frame.identifier = 0x135;
@@ -2119,7 +2120,7 @@ void Gen41_frames200()
   frame.data[5] = 0x1A;
   frame.data[6] = 0x00;
   frame.data[7] = 0x00;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
 
   // 0x4C1 - PPEI Engine General Status 4 (spec 500 ms), ECM TX
   frame.identifier = 0x4C1;
@@ -2132,7 +2133,7 @@ void Gen41_frames200()
   frame.data[5] = 0x00;
   frame.data[6] = 0x00;
   frame.data[7] = 0x00;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
 }
 
 void Gen41_frames1000()
@@ -2157,7 +2158,7 @@ void Gen41_frames1000()
   frame.data[5] = 0x00;
   frame.data[6] = 0x00;
   frame.data[7] = 0x00;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
 
   // 0x500 (Bus0) - GMLAN NM frame, ~2 s heartbeat
   {
@@ -2172,7 +2173,7 @@ void Gen41_frames1000()
       frame.data[1] = 0x30;
       frame.data[2] = 0x01;
       frame.data[3] = 0xF4;
-      twai_transmit_v2(twaiBus0, &frame, 0);
+      canSendQuiet(CAN_BUS_0, &frame, 0);
     }
   }
 }
@@ -2196,7 +2197,7 @@ void Gen41_frames13()
   frame.data[5] = 0x00;
   frame.data[6] = 0x00;
   frame.data[7] = 0x00;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
 
   // 0x180 (Bus1) - GM SAS, 10 ms cadence
   gen41Build180(frame);
@@ -2227,7 +2228,7 @@ void Gen41_frames50()
   frame.data[5] = 0x00;
   frame.data[6] = 0x00;
   frame.data[7] = 0x00;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
 }
 
 void Gen41_frames250()
@@ -2249,7 +2250,7 @@ void Gen41_frames250()
   frame.data[5] = 0xFA;
   frame.data[6] = 0x0A;
   frame.data[7] = 0x60;
-  twai_transmit_v2(twaiBus0, &frame, 0);
+  canSendQuiet(CAN_BUS_0, &frame, 0);
 }
 
 // Measured frame roles (bench, Gen5 0CQ, standalone, V3 packing, CF 30, floor 0,
@@ -4256,8 +4257,8 @@ void Gen5_0AY_frames1000()
 //      The Haldex is proactive/predictive and engages before wheel slip occurs.
 //      [PROVISIONAL_0x190]
 //
-// Bus usage: all frames transmitted on twaiBus1 (vehicle PT-CAN → Haldex).
-// Haldex responds with FORD_GEN42_AWD_STATUS_ID (0x260) on twaiBus0:
+// Bus usage: all frames transmitted on CAN_BUS_1 (vehicle PT-CAN → Haldex).
+// Haldex responds with FORD_GEN42_AWD_STATUS_ID (0x260) on CAN_BUS_0:
 //   AwdLck_Tq_Actl D0:D1 b15|12 = actual clutch torque (1 Nm/LSB).
 //   [Information4x4_CG1] — parsed later in parseCANChs (deferred).
 // =============================================================================
@@ -6506,9 +6507,9 @@ static void gen41Bus0Frames20()
   taskEXIT_CRITICAL(&gen41Bus0CacheMux);
 
   if (hasC1)
-    twai_transmit_v2(twaiBus0, &c1, 0);
+    canSendQuiet(CAN_BUS_0, &c1, 0);
   if (hasC5)
-    twai_transmit_v2(twaiBus0, &c5, 0);
+    canSendQuiet(CAN_BUS_0, &c5, 0);
 }
 
 // One task drives every standalone rate. These used to be ten tasks (one per

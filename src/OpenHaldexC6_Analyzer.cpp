@@ -1,5 +1,6 @@
 #include <OpenHaldexC6_Analyzer.h>
 #include <OpenHaldexC6_defs.h>
+#include <OpenHaldexC6_can.h> // canTransmitTimeout / canTransmitFd (TWAI or MCP2518FD by board), CanFdFrame
 
 // to Meatro / Chris: thank you for this (and other) contributions!
 
@@ -33,6 +34,20 @@
 // - Analyzer mode is intended for inline sniffing; it does not generate any control frames.
 // - When analyzer mode is disabled, the controller works normally.
 
+// V11.00.19 - CAN FD + switching from USB (ported from the 12.00.x FD tree, plus fixes):
+// - Every queued frame is a CanFdFrame: classic frames go out as GVRET F1 00 (as before),
+//   CAN FD / > 8 byte frames (FD board only) as F1 14 = GVRET opcode 20:
+//     F1 14 <ts u32 LE> <id u32 LE, bit31 = 29-bit> <len 0..64> <bus> <data..len> 00
+//   The host can send FD frames the same way (F1 14 <id u32> <bus> <len | 0x80 = BRS> <data> 00).
+//   NOTE: SavvyCAN's own FD receive parser mangles > 8 byte frames (SavvyCAN issue #1121);
+//   HaldexTool parses it correctly, and the serial lab FDMON is a plain-text alternative.
+// - Queue 48 deep (was 8: a burst of 9 frames inside 1 ms lost frames - ISO-TP replies
+//   during a HaldexTool dump), created the first time an analyzer output is switched on.
+// - The USB port can be handed over without the web UI: serial lab "ANALYZER 1" gives it
+//   to GVRET, and GVRET command F1 7E (an OpenHaldex extension, ignored by SavvyCAN) gives
+//   it back to the lab, which answers OK,ANALYZER,0. analyzerSerial is never saved, so a
+//   reset also returns the port to the lab. Over WiFi: POST /api/analyzer {"serial":true}.
+
 // Suspected bug fixes for analyzer mode, so far:
 // - GVRET control replies use a short blocking write (with a small post-connect delay) so SavvyCAN always completes the handshake.
 // - Frame streaming is best-effort: we attempt a single TCP write and drop if it can't fully send (avoids stalls and sidesteps availableForWrite()).
@@ -42,13 +57,14 @@ namespace {
 static const uint16_t kAnalyzerPort = 23;
 static const uint32_t kAnalyzerPollDelayMs = 1;   // while an analyzer output is on
 static const uint32_t kAnalyzerIdleDelayMs = 100; // both off: check 10x a second, not 1000x (the task outranks the CAN tasks)
-static const size_t kAnalyzerQueueDepth = 8;
+static const size_t kAnalyzerQueueDepth = 48; // V11.00.19: was 8 (~84 B each, ~4 KB, only once an analyzer is used)
 
 struct AnalyzerFrame {
-  twai_message_t frame;
+  CanFdFrame frame;  // classic (fd = 0, len <= 8) or CAN FD (len up to 64)
   uint8_t bus;       // 0 = chassis, 1 = haldex
   uint32_t timestamp;
 };
+static volatile uint32_t analyzerDropped = 0; // frames that found the queue full
 
 static QueueHandle_t analyzerQueue = nullptr;
 static WiFiServer analyzerServer(kAnalyzerPort);
@@ -70,7 +86,7 @@ enum GvretState {
 
 static GvretState gvretState = GVRET_WAIT;
 static uint8_t gvretCommand = 0;
-static uint8_t gvretPayload[32];
+static uint8_t gvretPayload[72]; // V11.00.19: room for a host CAN FD frame: id(4)+bus+len+64 data+trailer
 static size_t gvretIndex = 0;
 static size_t gvretExpected = 0;
 static bool gvretBinaryEnabled = false;
@@ -140,7 +156,8 @@ static void gvretSendNumBuses() {
 static void gvretSendBusInfo() {
   // Minimal bus info response (10 bytes payload) for SavvyCAN compatibility.
   // Speeds are expressed in kbit (500 = 0x01F4). Report the speed the buses are
-  // really running at: 250 on Volvo P2 Gen2, otherwise 500.
+  // really running at: 250 on Volvo P2 Gen2, otherwise 500 (FD board: the FDRATE
+  // arbitration rate - setupCAN copies it into canBusSpeedKbps).
   const uint16_t speedKbit = canBusSpeedKbps;
   const uint8_t payload[] = {
     0xF1, 0x06,
@@ -183,10 +200,44 @@ static void gvretSendTimeSync() {
   gvretWriteBlocking(payload, sizeof(payload), kGvretControlWriteTimeoutMs);
 }
 
+// CAN FD (or > 8 byte) frame, GVRET opcode 20: whole length byte (64 fits), whole bus
+// byte, and one trailing byte after the data (SavvyCAN waits for it).
+static void gvretSendFdFrame(const AnalyzerFrame &entry) {
+  uint8_t payload[80];
+  uint32_t id = entry.frame.id & 0x1FFFFFFF;
+  if (entry.frame.ext) {
+    id |= 0x80000000;
+  }
+  const uint8_t len = entry.frame.len > 64 ? 64 : entry.frame.len;
+
+  payload[0] = 0xF1;
+  payload[1] = 0x14; // opcode 20 = CAN FD frame
+  payload[2] = (uint8_t)(entry.timestamp & 0xFF);
+  payload[3] = (uint8_t)((entry.timestamp >> 8) & 0xFF);
+  payload[4] = (uint8_t)((entry.timestamp >> 16) & 0xFF);
+  payload[5] = (uint8_t)((entry.timestamp >> 24) & 0xFF);
+  payload[6] = (uint8_t)(id & 0xFF);
+  payload[7] = (uint8_t)((id >> 8) & 0xFF);
+  payload[8] = (uint8_t)((id >> 16) & 0xFF);
+  payload[9] = (uint8_t)((id >> 24) & 0xFF);
+  payload[10] = len;
+  payload[11] = entry.bus;
+  for (uint8_t i = 0; i < len; ++i) {
+    payload[12 + i] = entry.frame.data[i];
+  }
+  payload[12 + len] = 0;
+  gvretWriteNonBlocking(payload, 13 + len);
+}
+
 static void gvretSendFrame(const AnalyzerFrame &entry) {
+  if (entry.frame.fd || entry.frame.len > 8) {
+    gvretSendFdFrame(entry);
+    return;
+  }
+
   uint8_t payload[22];
-  uint32_t id = entry.frame.identifier & 0x1FFFFFFF;
-  if (entry.frame.extd) {
+  uint32_t id = entry.frame.id & 0x1FFFFFFF;
+  if (entry.frame.ext) {
     id |= 0x80000000;
   }
 
@@ -200,9 +251,9 @@ static void gvretSendFrame(const AnalyzerFrame &entry) {
   payload[7] = (uint8_t)((id >> 8) & 0xFF);
   payload[8] = (uint8_t)((id >> 16) & 0xFF);
   payload[9] = (uint8_t)((id >> 24) & 0xFF);
-  // A frame can arrive with DLC 9-15 (not valid on classic CAN, but the driver
-  // passes it): only 8 data bytes exist, so never send or read more (V11.00.8).
-  const uint8_t dlc = (entry.frame.data_length_code > 8) ? 8 : entry.frame.data_length_code;
+  // Classic frames are capped at 8 bytes when queued (DLC 9-15 from the driver
+  // carries only 8 data bytes - V11.00.8).
+  const uint8_t dlc = entry.frame.len > 8 ? 8 : entry.frame.len;
   payload[10] = (uint8_t)(((entry.bus & 0x0F) << 4) | dlc);
 
   for (uint8_t i = 0; i < dlc; ++i) {
@@ -213,7 +264,7 @@ static void gvretSendFrame(const AnalyzerFrame &entry) {
 }
 
 static void gvretTransmitFrameFromHost() {
-  if (gvretIndex < 7) {
+  if (gvretIndex < 6) {
     return;
   }
 
@@ -235,10 +286,47 @@ static void gvretTransmitFrameFromHost() {
     msg.data[i] = gvretPayload[6 + i];
   }
 
+  // V11.00.19: through can.cpp (was twai_transmit_v2: nothing reached the wire on the
+  // FD board, and a failure was never counted)
   if (bus == 0) {
-    twai_transmit_v2(twaiBus0, &msg, (5 / portTICK_PERIOD_MS));
+    canTransmitTimeout(CAN_BUS_0, &msg, (5 / portTICK_PERIOD_MS));
   } else if (bus == 1) {
-    twai_transmit_v2(twaiBus1, &msg, (5 / portTICK_PERIOD_MS));
+    canTransmitTimeout(CAN_BUS_1, &msg, (5 / portTICK_PERIOD_MS));
+  }
+}
+
+// Host -> device CAN FD frame (opcode 20): id(4), bus(1), length(1, bit 7 = BRS), data,
+// trailing byte. Only the FD board can send it; canTransmitFd counts a drop on the TWAI
+// board unless the frame fits a classic one (<= 8 bytes, which then goes out classic).
+static void gvretTransmitFdFrameFromHost() {
+  if (gvretIndex < 6) {
+    return;
+  }
+  uint32_t rawId = (uint32_t)gvretPayload[0] |
+                   ((uint32_t)gvretPayload[1] << 8) |
+                   ((uint32_t)gvretPayload[2] << 16) |
+                   ((uint32_t)gvretPayload[3] << 24);
+  const uint8_t bus = gvretPayload[4];
+  const uint8_t lenByte = gvretPayload[5];
+  uint8_t len = lenByte & 0x7F;
+  if (len > 64) {
+    len = 64;
+  }
+
+  CanFdFrame f;
+  memset(&f, 0, sizeof(f));
+  f.ext = (rawId & 0x80000000UL) != 0;
+  f.id = f.ext ? (rawId & 0x1FFFFFFF) : (rawId & 0x7FF);
+  for (uint8_t i = 0; i < len; ++i) {
+    f.data[i] = gvretPayload[6 + i];
+  }
+  f.len = canFdPadLen(len);
+  if (boardRev == BOARD_REV_CANFD) {
+    f.fd = 1;
+    f.brs = (lenByte & 0x80) ? 1 : 0;
+  }
+  if (bus <= 1) {
+    canTransmitFd(bus, f);
   }
 }
 
@@ -246,6 +334,15 @@ static void gvretProcessCommand() {
   switch (gvretCommand) {
     case 0x00:  // CAN frame from host -> device
       gvretTransmitFrameFromHost();
+      break;
+    case 0x14:  // CAN FD frame from host -> device (opcode 20)
+      gvretTransmitFdFrameFromHost();
+      break;
+    case 0x7E:  // OpenHaldex extension: leave Serial GVRET, hand the USB port back to the serial lab
+      if (analyzerSerial) {
+        setAnalyzerSerialMode(false);
+        Serial.println("OK,ANALYZER,0"); // the lab owns the port again - first text line it sees
+      }
       break;
     case 0x01:  // time sync request
       gvretSendTimeSync();
@@ -298,8 +395,8 @@ static void gvretHandleByte(uint8_t byteIn) {
       gvretIndex = 0;
       gvretExpected = 0;
 
-      if (gvretCommand == 0x00) {
-        gvretExpected = 6;  // id(4) + bus + len, data follows
+      if (gvretCommand == 0x00 || gvretCommand == 0x14) {
+        gvretExpected = 6;  // id(4) + bus + len, data follows (classic, or FD opcode 20)
         gvretState = GVRET_PAYLOAD;
       } else if (gvretCommand == 0x05) {
         gvretExpected = 9;  // fixed payload + terminator
@@ -322,7 +419,17 @@ static void gvretHandleByte(uint8_t byteIn) {
 
       if (gvretCommand == 0x00 && gvretIndex == 6) {
         uint8_t dlc = gvretPayload[5];
+        if (dlc > 8) {
+          dlc = 8; // V11.00.19: a bad length byte can't run the parser past the payload buffer
+        }
         gvretExpected = 6 + dlc + 1;  // include trailing 0 byte
+      }
+      if (gvretCommand == 0x14 && gvretIndex == 6) {
+        uint8_t len = gvretPayload[5] & 0x7F; // bit 7 = BRS
+        if (len > 64) {
+          len = 64;
+        }
+        gvretExpected = 6 + len + 1;  // header, data, trailing byte
       }
 
       if (gvretIndex >= gvretExpected) {
@@ -458,7 +565,7 @@ static void slcanHandleLine() {
     }
   }
 
-  twai_transmit_v2(twaiBus0, &msg, (5 / portTICK_PERIOD_MS));
+  canTransmitTimeout(CAN_BUS_0, &msg, (5 / portTICK_PERIOD_MS));
   slcanSendAck();
 }
 
@@ -478,8 +585,9 @@ static void slcanHandleByte(uint8_t byteIn) {
 }
 
 static void slcanSendFrame(const AnalyzerFrame &entry) {
-  // CANHacker expects a single bus; use chassis (bus 0) frames only.
-  if (entry.bus != 0) {
+  // CANHacker expects a single bus; use chassis (bus 0) frames only. SLCAN is classic
+  // CAN only, so a CAN FD / long frame (FD board) is not sent.
+  if (entry.bus != 0 || entry.frame.fd || entry.frame.len > 8) {
     return;
   }
 
@@ -487,12 +595,12 @@ static void slcanSendFrame(const AnalyzerFrame &entry) {
   char *ptr = buffer;
   // DLC 9-15 can arrive from the driver; there are only 8 data bytes (V11.00.8:
   // 15 overran this buffer and read past the frame)
-  const uint8_t dlc = (entry.frame.data_length_code > 8) ? 8 : entry.frame.data_length_code;
+  const uint8_t dlc = entry.frame.len;
 
-  if (entry.frame.extd) {
-    ptr += sprintf(ptr, "T%08X%1X", entry.frame.identifier, dlc);
+  if (entry.frame.ext) {
+    ptr += sprintf(ptr, "T%08lX%1X", (unsigned long)entry.frame.id, dlc);
   } else {
-    ptr += sprintf(ptr, "t%03X%1X", entry.frame.identifier, dlc);
+    ptr += sprintf(ptr, "t%03lX%1X", (unsigned long)entry.frame.id, dlc);
   }
 
   for (uint8_t i = 0; i < dlc; ++i) {
@@ -555,16 +663,23 @@ static void analyzerTask(void *arg) {
     // --- Serial GVRET mode (SavvyCAN over USB/Serial at 1 Mbaud) ---
     if (analyzerSerial) {
       if (!serialStarted) {
-        Serial.begin(1000000);
+        // V11.00.19: no Serial.begin(1000000) here any more - setupSerialLab() always
+        // starts the port, the baud rate means nothing on the C6's USB-Serial/JTAG, and
+        // re-beginning it could drop the bytes the host had already sent (E7 E7 ...).
         Serial.setTxTimeoutMs(10);
         serialStarted = true;
         resetGvretParser();
-        DEBUG("[Analyzer] Serial GVRET started at 1 Mbaud");
+        DEBUG("[Analyzer] Serial GVRET started");
       }
-      // Always GVRET for serial
-      while (Serial.available()) {
+      // Always GVRET for serial. Stop reading the moment F1 7E hands the port back:
+      // whatever follows it is the lab's.
+      while (analyzerSerial && Serial.available()) {
         uint8_t byteIn = (uint8_t)Serial.read();
         gvretHandleByte(byteIn);
+      }
+      if (!analyzerSerial) {
+        serialStarted = false;
+        continue;
       }
       AnalyzerFrame entry;
       while (xQueueReceive(analyzerQueue, &entry, 0) == pdTRUE) {
@@ -639,15 +754,27 @@ static void analyzerTask(void *arg) {
 }
 }  // namespace
 
-// Create analyzer queue + task once; the task self-idles when analyzerMode is false.
-void setupAnalyzer() {
+// The queue is made the first time an analyzer output is switched on (V11.00.19: ~4 KB
+// that a car that never logs does not need). Never freed.
+static void analyzerEnsureQueue() {
   if (!analyzerQueue) {
     analyzerQueue = xQueueCreate(kAnalyzerQueueDepth, sizeof(AnalyzerFrame));
   }
+}
+
+// Create the task once; it self-idles while both analyzer outputs are off.
+void setupAnalyzer() {
   xTaskCreate(analyzerTask, "analyzer", 4096, NULL, 13, NULL);
 }
 
+uint32_t analyzerDroppedFrames() {
+  return analyzerDropped;
+}
+
 void setAnalyzerMode(bool enable) {
+  if (enable) {
+    analyzerEnsureQueue();
+  }
   analyzerMode = enable;
   if (analyzerMode) {
     analyzerSerial = false; // mutually exclusive with Serial mode
@@ -662,6 +789,9 @@ void setAnalyzerMode(bool enable) {
 }
 
 void setAnalyzerSerialMode(bool enable) {
+  if (enable) {
+    analyzerEnsureQueue();
+  }
   analyzerSerial = enable;
   if (analyzerSerial) {
     analyzerMode = false; // mutually exclusive with WiFi mode
@@ -672,33 +802,47 @@ void setAnalyzerSerialMode(bool enable) {
   }
 }
 
-void analyzerQueueFrame(const twai_message_t &frame, uint8_t bus) {
+static void analyzerQueueEntry(const AnalyzerFrame &entry) {
   static uint32_t framesEnqueued = 0;
-  static uint32_t framesDropped = 0;
-  if ((!analyzerMode && !analyzerSerial) || !analyzerQueue) {
-    return;
-  }
-
-  // Lawicel/SLCAN is single-bus; expose chassis (bus 0) only.
-  if (analyzerProtocol == ANALYZER_PROTOCOL_LAWICEL && bus != 0) {
-    return;
-  }
-
-  AnalyzerFrame entry;
-  entry.frame = frame;
-  entry.bus = bus;
-  entry.timestamp = micros();
-
-  BaseType_t ok = xQueueSend(analyzerQueue, &entry, 0);
-  if (ok == pdTRUE) {
+  if (xQueueSend(analyzerQueue, &entry, 0) == pdTRUE) {
     framesEnqueued++;
     if ((framesEnqueued % 1000) == 0) {
       DEBUG("[Analyzer] Frames enqueued: %lu", framesEnqueued);
     }
   } else {
-    framesDropped++;
-    if ((framesDropped % 100) == 0) {
-      DEBUG("[Analyzer] Frames dropped: %lu", framesDropped);
+    analyzerDropped = analyzerDropped + 1;
+    if ((analyzerDropped % 100) == 0) {
+      DEBUG("[Analyzer] Frames dropped: %lu", (unsigned long)analyzerDropped);
     }
   }
+}
+
+void analyzerQueueFrame(const twai_message_t &frame, uint8_t bus) {
+  if ((!analyzerMode && !analyzerSerial) || !analyzerQueue) {
+    return;
+  }
+  // Lawicel/SLCAN is single-bus; expose chassis (bus 0) only (WiFi only - serial is always GVRET).
+  if (!analyzerSerial && analyzerProtocol == ANALYZER_PROTOCOL_LAWICEL && bus != 0) {
+    return;
+  }
+  AnalyzerFrame entry;
+  canFdFromTwai(frame, entry.frame); // classic frame, fd = 0, len capped at 8
+  entry.bus = bus;
+  entry.timestamp = micros();
+  analyzerQueueEntry(entry);
+}
+
+// CAN FD board: a long / CAN FD frame for the GVRET stream. SLCAN is classic-only.
+void analyzerQueueFdFrame(const CanFdFrame &frame, uint8_t bus) {
+  if ((!analyzerMode && !analyzerSerial) || !analyzerQueue) {
+    return;
+  }
+  if (!analyzerSerial && analyzerProtocol == ANALYZER_PROTOCOL_LAWICEL) {
+    return;
+  }
+  AnalyzerFrame entry;
+  entry.frame = frame;
+  entry.bus = bus;
+  entry.timestamp = micros();
+  analyzerQueueEntry(entry);
 }

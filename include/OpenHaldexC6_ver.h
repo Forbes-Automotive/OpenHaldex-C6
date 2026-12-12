@@ -2,7 +2,7 @@
 #include <OpenHaldexC6_defs.h>
 
 // Current firmware version
-#define FW_VERSION "11.00.18" // also bump data/version.json ("fs")
+#define FW_VERSION "11.00.19" // also bump data/version.json ("fs")
 
 // Hardware (PCB) version shown in System Info. One board so far; when a second
 // one exists, readBoardRev() (OpenHaldexC6_defs.h, not written yet) picks it.
@@ -1161,6 +1161,46 @@ V11.00.18 - (2026-12-03, not released) Volvo diagnostics + one P2 frame.
           standalone" logs, 2026-11-29: the module followed the car's real torque frame for frame). Now the mode
           keeps running, the readout keeps updating, the brake / handbrake outputs and ESP-NOW control keep working,
           and every frame we send the Haldex is logged on bus 1 next to its replies. Pick Stock for a stock capture.
+
+V11.00.19 - (2026-12-12, bench - builds, not tested on hardware yet) CAN FD board + CAN FD analyzer, ported from the
+        12.00.x "FD + OEM Spec" bench tree, so one firmware runs both PCBs and the HaldexTool (REA work) can
+        drive it over USB on its own. Snapshot before: OpenHaldex-C6_fw11.00.18_pre-canfd-gvret.zip.
+        - Board detection at boot (readBoardRev, IO.cpp): GPIO22 pulled up by the FD board's CAN1_CS resistor,
+          or GPIO4 pulled down by an ID resistor = CAN FD board (rev 2, two MCP2518FD on SPI). Otherwise the
+          original TWAI board, which runs exactly as before. FD board: no RS pins driven, no CAN RX wake
+          interrupts (those pins are SPI there), the MCP2518FDs started by canFdSetup() (ACAN2517FD 2.1.16,
+          polled from our receive tasks, woken by the INT pins). Bit rate = FDRATE (default 500 k x4 = 2 M data
+          phase, saved), not the generation - a 250 k Volvo P2 Gen2 on the FD board needs FDRATE 250 1.
+        - Every CAN send / receive now takes a bus number (CAN_BUS_0 / CAN_BUS_1) and can.cpp picks TWAI or
+          MCP2518FD: canTransmit / canTransmitTimeout (counted), canSendQuiet (standalone sets, not counted,
+          as before), canTransmitFd (up to 64 bytes), canReceive. The ~45 direct twai_* calls are gone.
+          FD board: frames in CAN FD format or > 8 bytes never reach the classic decode; they are counted, put in
+          the census / FDMON / analyzer, handed to a waiting lab UDS read, and bridged untouched (normal mode).
+        - SavvyCAN / HaldexTool (GVRET), USB and WiFi:
+          > CAN FD frames stream as GVRET opcode 20 (F1 14, whole length + bus bytes, trailing 00) and the host
+            can send them the same way (FD board). Classic frames are unchanged. SavvyCAN's own FD receive
+            parser is buggy on > 8 byte frames (its issue #1121); HaldexTool parses them correctly.
+          > Analyzer queue 48 frames (was 8 - a burst of 9 frames inside 1 ms was lost), made the first time
+            an analyzer is switched on. Host-sent frames go through can.cpp (they never reached the wire on the
+            FD board), and a bad length byte can no longer run the parser past its buffer.
+          > Switching without the web page: serial lab ANALYZER 1 hands the USB port to GVRET; GVRET F1 7E (an
+            OpenHaldex extension) hands it back and the lab answers OK,ANALYZER,0. WiFi: GET / POST /api/analyzer
+            ({"serial":true} or ?serial=1, ?wifi=1, ?off=1). Not saved, so a reset returns the port to the lab.
+            The serial analyzer no longer calls Serial.begin() again on entry (it could drop the host's first
+            bytes).
+        - Serial lab: BOARD, FDSTAT, FDRATE, FDTX <bus> <id> <bytes> (up to 64, > 8 = CAN FD), FDMON 0|1|2|OFF
+          (RX,<t_us>,<bus>,<id>,<ext>,<fd>,<len>,<hex> - the Magna tools' format; queued and printed by the lab
+          task, so it can't split a reply line), UDSFD 0|1 (lab UDS as CAN FD frames), UDSTO <ms>.
+          DIAGID now takes 29-bit IDs (up to 1FFFFFFF) and the lab's UDS request sets the 29-bit flag - before,
+          a 29-bit ID was refused and the request always went out 11-bit. UDSRAW takes 8..62 bytes as a CAN FD
+          single frame with UDSFD 1. Lab UDS replies are read as CAN FD frames (classic or FD format), multi-frame
+          with up to 63 bytes per consecutive frame. Hex arguments longer than the command takes are refused
+          (were cut short without a word).
+        - /api/settings: boardRev, canFdActive; boardVersion reads "1.0 CAN FD" on the FD board.
+        - Web UI: helper hints cut to one or two short lines.
+        - NOT ported from the FD tree (bench-only Gen6 / Magma work): generation 60 and its CAN FD frame set,
+          FDSEQ / ESC51* / FDALT / FDCRCLEN / CMD26C / UNKRX / DRIVE / IDMAP / VINKS / RXDUMP, and the
+          on-device Magna UNLOCK / CAL (HaldexTool computes keys on the PC).
 */
 
 

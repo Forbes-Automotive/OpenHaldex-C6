@@ -718,7 +718,7 @@ void showHaldexState(void *arg)
       Serial.println(buffer2);
     }
 
-    if (detailedDebugCAN)
+    if (detailedDebugCAN && boardRev == BOARD_REV_TWAI) // V11.00.19: TWAI counters only exist on the original PCB
     {
       // Diagnostic reporting only. Fault detection/recovery and ownership of
       // isBusFailure live in canBusRecovery() - don't read/drain alerts here

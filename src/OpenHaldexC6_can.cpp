@@ -44,13 +44,18 @@ static void loopTestBuild(twai_message_t &f, uint8_t originBus)
 // Tally every Bus 1 frame per ID (serial lab RXIDS). Linear scan of a 16-slot
 // table: Bus 1 carries only what the module sends (our own TX is not echoed),
 // so a handful of IDs is the norm. Called from the parse task only.
-static void rxCensus(HdxRxStat *table, volatile uint32_t &dropped, const twai_message_t &m)
+// V11.00.19: one recorder for classic and CAN FD frames (len up to 64, first 8 bytes kept).
+// Every received frame passes here, so it is also where FDMON gets its copy - even when
+// the table is full.
+static void rxCensusRecord(HdxRxStat *table, volatile uint32_t &dropped, uint8_t bus,
+                           uint32_t id, bool extd, bool fd, uint8_t len, const uint8_t *data)
 {
+  labFdMonTap(bus, id, extd, fd, len, data);
   const uint32_t now = millis();
   int slot = -1;
   for (int i = 0; i < HDX_RX_STATS_MAX; i++)
   {
-    if (table[i].id == m.identifier && table[i].extd == (m.extd ? 1 : 0))
+    if (table[i].id == id && table[i].extd == (extd ? 1 : 0))
     {
       slot = i;
       break;
@@ -64,10 +69,10 @@ static void rxCensus(HdxRxStat *table, volatile uint32_t &dropped, const twai_me
     return;
   }
   HdxRxStat &s = table[slot];
-  if (s.id != m.identifier || s.extd != (m.extd ? 1 : 0))
+  if (s.id != id || s.extd != (extd ? 1 : 0))
   {
-    s.id = m.identifier;
-    s.extd = m.extd ? 1 : 0;
+    s.id = id;
+    s.extd = extd ? 1 : 0;
     s.count = 0;
     s.lastMs = now;
     s.periodMs = 0;
@@ -79,9 +84,16 @@ static void rxCensus(HdxRxStat *table, volatile uint32_t &dropped, const twai_me
     s.lastMs = now;
   }
   s.count++;
-  s.dlc = m.data_length_code;
+  s.dlc = len > 64 ? 64 : len;
+  s.fd = fd ? 1 : 0;
   for (uint8_t i = 0; i < 8; i++)
-    s.data[i] = (i < m.data_length_code) ? m.data[i] : 0;
+    s.data[i] = (i < len) ? data[i] : 0;
+}
+
+static void rxCensus(HdxRxStat *table, volatile uint32_t &dropped, uint8_t bus, const twai_message_t &m)
+{
+  const uint8_t len = m.data_length_code > 8 ? 8 : m.data_length_code;
+  rxCensusRecord(table, dropped, bus, m.identifier, m.extd, false, len, m.data);
 }
 
 // ---- Setup -------------------------------------------------------------------
@@ -168,6 +180,25 @@ void canInstallBus(uint8_t controllerId, int txPin, int rxPin, twai_handle_t *bu
 
 void setupCAN()
 {
+  if (boardRev == BOARD_REV_CANFD)
+  {
+    // V11.00.19 rev 2: the TWAI pins are not wired to transceivers; everything goes
+    // through the two MCP2518FDs. twaiBus0/1 stay null and every TWAI call is behind
+    // boardRev / canFdActive(). The bit rate is canFdArbKbps (FDRATE), not the
+    // generation - a Volvo P2 Gen2 (250k) on this board needs FDRATE 250 1.
+    canBusSpeedKbps = canFdArbKbps;
+    if (!canFdSetup())
+    {
+      DEBUG("CAN FD - setup failed (see FDSTAT begin codes); bus stays down");
+    }
+    else
+    {
+      DEBUG("CAN FD - both controllers running, %u kbit/s arbitration x%u data",
+            (unsigned)canFdArbKbps, (unsigned)canFdDataFactor);
+    }
+    return;
+  }
+
   // Bus speed comes from the saved Haldex generation (readEEP runs before this).
   canBusSpeedKbps = canSpeedForGeneration(haldexGeneration);
   DEBUG("CAN - Bus speed %d kbit/s (generation %d)", canBusSpeedKbps, haldexGeneration);
@@ -182,6 +213,11 @@ void setupCAN()
 void checkCanSpeedChange()
 {
   static uint32_t speedMismatchSinceMs = 0; // when the generation first asked for a different speed (0 = no mismatch)
+
+  if (boardRev == BOARD_REV_CANFD)
+  {
+    return; // FD board: bit rate is FDRATE (canFdArbKbps), set live - no restart per generation
+  }
 
   if (canSpeedForGeneration(haldexGeneration) == canBusSpeedKbps)
   {
@@ -221,15 +257,12 @@ void checkCanSpeedChange()
 // counters catch the call-site failures the driver never sees. The counters are
 // bumped from several tasks without locking, so treat them as an
 // order-of-magnitude diagnostic rather than an exact tally.
-bool canTransmit(twai_handle_t bus, const twai_message_t *msg)
+// V11.00.19: bus numbers (CAN_BUS_0 / CAN_BUS_1); native TWAI on board rev 1,
+// MCP2518FD on rev 2 is decided in here, not by the caller.
+static void canCountDrop(uint8_t bus, uint32_t id)
 {
-  if (twai_transmit_v2(bus, msg, (10 / portTICK_PERIOD_MS)) == ESP_OK)
-  {
-    return true;
-  }
-  const bool isBus0 = (bus == twaiBus0);
   uint32_t drops;
-  if (isBus0)
+  if (bus == CAN_BUS_0)
   {
     drops = canTxDropBus0 + 1;
     canTxDropBus0 = drops;
@@ -243,9 +276,126 @@ bool canTransmit(twai_handle_t bus, const twai_message_t *msg)
   if ((drops & 0xFF) == 1)
   {
     DEBUG("CAN - TX failed on bus %d (ID 0x%03X, %lu drops total)",
-          isBus0 ? 0 : 1, (unsigned)msg->identifier, (unsigned long)drops);
+          (int)bus, (unsigned)id, (unsigned long)drops);
   }
+}
+
+// Send one classic frame without counting a failure (the standalone frame sets
+// always used twai_transmit_v2 with no wait and no count - kept that way).
+bool canSendQuiet(uint8_t bus, const twai_message_t *msg, TickType_t wait)
+{
+  if (boardRev == BOARD_REV_CANFD)
+  {
+    // MCP2518FD: classic frame through the FD controller (FDF clear, no bit-rate
+    // switch) so a classic-only node on the bus is happy. Non-blocking: the driver
+    // has its own 32-frame transmit buffer.
+    CanFdFrame f;
+    canFdFromTwai(*msg, f);
+    return canFdTransmit(bus, f);
+  }
+  return twai_transmit_v2(bus == CAN_BUS_0 ? twaiBus0 : twaiBus1, msg, wait) == ESP_OK;
+}
+
+bool canTransmitTimeout(uint8_t bus, const twai_message_t *msg, TickType_t wait)
+{
+  if (canSendQuiet(bus, msg, wait))
+  {
+    return true;
+  }
+  canCountDrop(bus, msg->identifier);
   return false;
+}
+
+bool canTransmit(uint8_t bus, const twai_message_t *msg)
+{
+  return canTransmitTimeout(bus, msg, 10 / portTICK_PERIOD_MS);
+}
+
+// A frame that may be CAN FD / longer than 8 bytes. On the TWAI board only what
+// fits a classic frame can go out (an FD request there is counted as a drop).
+bool canTransmitFd(uint8_t bus, const CanFdFrame &f)
+{
+  if (boardRev == BOARD_REV_CANFD)
+  {
+    if (canFdTransmit(bus, f))
+      return true;
+    canCountDrop(bus, f.id);
+    return false;
+  }
+  twai_message_t m;
+  if (!canFdToTwai(f, m))
+  {
+    canCountDrop(bus, f.id);
+    return false;
+  }
+  return canTransmit(bus, &m);
+}
+
+// CAN FD board only: a frame that does not fit twai_message_t (FD format, or > 8
+// bytes). The classic control logic never sees these; they are counted, recorded
+// for the lab, streamed to the analyzer and bridged untouched (ported from the
+// 12.00.x FD tree).
+static void canFdHandleLongFrame(uint8_t bus, const CanFdFrame &f)
+{
+  uint32_t now = millis();
+  if (now == 0)
+    now = 1; // 0 means "never seen"
+  if (bus == CAN_BUS_0)
+  {
+    lastCANChassisTick = now;
+    ++lpChassisFrameCount;
+    rxCensusRecord(chsRxStats, chsRxDroppedIds, CAN_BUS_0, f.id, f.ext, f.fd, f.len, f.data);
+    analyzerQueueFdFrame(f, 0);
+    // Normal mode / analyzer: chassis -> Haldex bus, untouched. Standalone ignores
+    // the chassis bus (the module gets our synthesised set instead).
+    if (!isStandalone)
+      canTransmitFd(CAN_BUS_1, f);
+    return;
+  }
+  lastCANHaldexTick = now;
+  ++lpHaldexFrameCount;
+  rxCensusRecord(hdxRxStats, hdxRxDroppedIds, CAN_BUS_1, f.id, f.ext, f.fd, f.len, f.data);
+  analyzerQueueFdFrame(f, 1);
+  // Serial lab diagnostic reply in CAN FD format (the MQB evo / Magna units answer
+  // like this): hand it to the lab and keep it off Bus 0, like a classic reply.
+  if (udsWebRespId != 0 && udsWebBus == 1 && udsLabOwnsRead && udsLabFdQueue != nullptr &&
+      f.id == udsWebRespId)
+  {
+    xQueueSend(udsLabFdQueue, &f, 0);
+    return;
+  }
+  // Standalone: no car on Bus 0, at most a classic-only diagnostic cable, which sees
+  // every CAN FD frame as a bus error - keep them off. In a car they bridge as usual.
+  if (!isStandalone)
+    canTransmitFd(CAN_BUS_0, f);
+}
+
+bool canReceive(uint8_t bus, twai_message_t &m, TickType_t wait)
+{
+  if (boardRev != BOARD_REV_CANFD)
+  {
+    return twai_receive_v2(bus == CAN_BUS_0 ? twaiBus0 : twaiBus1, &m, wait) == ESP_OK;
+  }
+  CanFdFrame f;
+  const TickType_t start = xTaskGetTickCount();
+  TickType_t left = wait;
+  while (1)
+  {
+    if (!canFdReceive(bus, f, left))
+      return false;
+    if (canFdToTwai(f, m))
+      return true;
+    canFdHandleLongFrame(bus, f);
+    if (wait == 0)
+      return false; // drain call: the caller loops again anyway
+    if (wait != portMAX_DELAY)
+    {
+      const TickType_t elapsed = xTaskGetTickCount() - start;
+      if (elapsed >= wait)
+        return false;
+      left = wait - elapsed;
+    }
+  }
 }
 
 // ============================================================================
@@ -267,6 +417,20 @@ bool canTransmit(twai_handle_t bus, const twai_message_t *msg)
 // ============================================================================
 void canBusRecovery()
 {
+  if (boardRev == BOARD_REV_CANFD)
+  {
+    // MCP2518FD: bus-off recovery is automatic; Restricted Operation is not.
+    bool anyFault = false;
+    for (uint8_t b = 0; b < 2; b++)
+    {
+      canFdRecover(b);
+      if (canFdBusFault(b))
+        anyFault = true;
+    }
+    isBusFailure = anyFault || !canFdActive();
+    return;
+  }
+
   static bool recovering[2] = {false, false}; // two TWAI controllers, track which ones we put into recovery
   twai_handle_t buses[2] = {twaiBus0, twaiBus1};
   bool anyFault = false;
@@ -339,8 +503,8 @@ bool externalDiagActive()
   return t != 0 && (millis() - t) < EXTERNAL_DIAG_TIMEOUT_MS;
 }
 
-void chsRxCensus(const twai_message_t &m) { rxCensus(chsRxStats, chsRxDroppedIds, m); }
-void hdxRxCensus(const twai_message_t &m) { rxCensus(hdxRxStats, hdxRxDroppedIds, m); }
+void chsRxCensus(const twai_message_t &m) { rxCensus(chsRxStats, chsRxDroppedIds, CAN_BUS_0, m); }
+void hdxRxCensus(const twai_message_t &m) { rxCensus(hdxRxStats, hdxRxDroppedIds, CAN_BUS_1, m); }
 
 void canRxCensusClear()
 {
@@ -366,10 +530,10 @@ bool canLoopTestStart()
   loopTestStartMs = now ? now : 1;
   twai_message_t f;
   loopTestBuild(f, 0);
-  if (canTransmit(twaiBus0, &f))
+  if (canTransmit(CAN_BUS_0, &f))
     loopTestSentBits = loopTestSentBits | 0x01;
   loopTestBuild(f, 1);
-  if (canTransmit(twaiBus1, &f))
+  if (canTransmit(CAN_BUS_1, &f))
     loopTestSentBits = loopTestSentBits | 0x02;
   return true;
 }
@@ -439,7 +603,7 @@ void broadcastOpenHaldex(void *arg)
     broadcastFrame.data[6] = (uint8_t)state.mode;
     broadcastFrame.data[7] = (uint8_t)receivedPedalValue;
 
-    canTransmit(twaiBus0, &broadcastFrame);
+    canTransmit(CAN_BUS_0, &broadcastFrame);
 
     vTaskDelay(broadcastRefresh / portTICK_PERIOD_MS);
   }

@@ -82,12 +82,38 @@
       ((byte) & 0x01 ? '1' : '0')
 
 // GPIO
+// Board rev 1 (original PCB): the ESP32-C6's two native TWAI controllers drive
+// a TCAN1044 each; RS pins park the transceivers in standby for low power.
 #define CAN0_RS 2  // can_0 slope control
 #define CAN0_RX 23 // can_0 rx
 #define CAN0_TX 3  // can_0 tx
 #define CAN1_RS 22 // can_1 slope control
 #define CAN1_RX 20 // can_1 tx
 #define CAN1_TX 21 // can_1 rx
+
+// Board rev 2 (OpenHaldexC6-FD, V11.00.19 - ported from the 12.00.x FD bench tree):
+// the C6's TWAI is classic-CAN only, so two MCP2518FD CAN FD controllers sit on one
+// SPI bus (40 MHz oscillator) with their own chip-select and INT lines. Each MCP
+// drives its TCAN1044's STB from its XSTBY pin, so the RS pins above do NOT exist
+// on this board and GPIO22 is a chip select - never drive the RS pins (or attach
+// the CAN RX wake interrupts) when boardRev == BOARD_REV_CANFD.
+// Pins from the PCB netlist (ProPrj_OpenHaldexC6-FD_2026-09-16.epro, U1 = ESP32-C6-MINI-1):
+//   IO3 SCK, IO21 MOSI (MCP SDI), IO23 MISO (MCP SDO)
+//   IO20 CAN0_CS + IO7 CAN0_INT (controller 0 = chassis connector)
+//   IO22 CAN1_CS + IO6 CAN1_INT (controller 1 = Haldex connector)
+// All other IO (LED 8, buttons 19/18, handbrake 14/15, brake 0/1) is the same on both.
+#define CANFD_SCK 3   // SPI clock to both MCP2518FDs
+#define CANFD_MOSI 21 // SPI data out of the ESP (MCP SDI)
+#define CANFD_MISO 23 // SPI data into the ESP (MCP SDO)
+#define CANFD_CS0 20  // chip select, controller 0 (chassis bus)
+#define CANFD_INT0 7  // interrupt from controller 0 (low = frame waiting)
+#define CANFD_CS1 22  // chip select, controller 1 (Haldex bus)
+#define CANFD_INT1 6  // interrupt from controller 1 (low = frame waiting)
+
+// Bus numbers for canTransmit() / canReceive() (V11.00.19: was a twai_handle_t, which
+// does not exist on the FD board). Which hardware carries the frame is decided in can.cpp.
+#define CAN_BUS_0 0 // chassis
+#define CAN_BUS_1 1 // Haldex
 
 #define gpioLed 8       // gpio for led
 #define gpioMode 19     // gpio mode button internal
@@ -98,24 +124,32 @@
 #define gpioBrakeIn 0  // gpio for brake signal in
 #define gpioBrakeOut 1 // gpio for brake signal out
 
-// Board revision ID. One GPIO, read once at boot by readBoardRev() before
-// anything else is configured:
-//   rev 1 (original TWAI PCB) : pin unconnected -> reads HIGH against the
-//                               internal pull-up
-//   rev 2 (CAN FD / SPI PCB)  : 4k7 pull-down to GND -> reads LOW (0.3 V
-//                               against the ~45 k internal pull-up)
-// GPIO4 was chosen because it is free on the current PCB, is not a strapping
-// pin (an external pull-down on 8/9/15 would change boot mode) and is
-// ADC-capable, so a later revision can move to a resistor-divider ladder read
-// as voltage bands without changing the concept. The pull-up is released
-// straight after the read so a 4k7 to ground does not sit across it (0.7 mA,
-// which low-power mode would notice). Placeholder pin - move it when the PCB
-// pin-out is final.
-#define BOARD_ID_PIN 4
+// Board revision ID (V11.00.19: readBoardRev() in IO.cpp, run first thing in setup()).
+// Two checks, either one says "CAN FD board":
+//   ID pin (GPIO4)   rev 1 (original TWAI PCB): unconnected -> HIGH against the
+//                    internal pull-up. rev 2 (CAN FD PCB): meant to have a 4k7
+//                    pull-down -> LOW. BUT the 2026-09 FD PCBs (both the 09-16
+//                    and the rev2 09-22 layout) have NOTHING on U1.9 / IO4, so
+//                    on those boards this pin floats HIGH like a TWAI board.
+//   CS1 sense (GPIO22)  checked with the internal pull-DOWN. FD board: CAN1_CS
+//                    with a 10k pull-up (R31) -> HIGH. TWAI board: CAN1_STANDBY
+//                    (RS) with a 10k pull-down (R26) -> LOW. This is the check
+//                    that identifies the boards that exist today.
+// The pulls are released straight after the reads so nothing sits across the
+// board resistors (low-power mode would notice the current).
+#define BOARD_ID_PIN 4         // ID resistor pin (4k7 to GND on an FD board that has it)
+#define BOARD_CS1_SENSE_PIN 22 // FD board CAN1_CS (10k pull-up) / TWAI board CAN1_RS (10k pull-down)
 #define BOARD_REV_TWAI 1  // native TWAI transceivers on CAN0/CAN1 pins
-#define BOARD_REV_CANFD 2 // SPI CAN FD controllers
+#define BOARD_REV_CANFD 2 // SPI MCP2518FD CAN FD controllers (see CANFD_* pins)
 extern uint8_t boardRev;
 void readBoardRev();
+
+// CAN FD bit timing (rev 2 only; ignored on the TWAI board). MQB evo buses run
+// 500 kbit/s arbitration with a 2 Mbit/s data phase, which is the default.
+// Saved, and changeable live from the serial lab (FDRATE). Factor 1 = no bit-rate
+// switch (classic timing for the data phase too).
+extern uint16_t canFdArbKbps;   // arbitration bit rate, kbit/s (125..1000)
+extern uint8_t canFdDataFactor; // data phase = arbitration x factor (1..10; 4 -> 2 Mbit/s)
 
 // led settings
 #define ledChannel 0              // channel for led
@@ -812,6 +846,15 @@ extern volatile uint8_t udsSessionMode;
 extern QueueHandle_t udsWebRxQueue;
 extern volatile uint32_t udsWebRespId; // 0 = no read in flight
 extern volatile uint8_t udsWebBus;     // 0 = chassis (Bus 0), 1 = Haldex (Bus 1)
+
+// Serial lab diagnostic replies (V11.00.19), kept as whole CanFdFrames (up to 64
+// bytes) because the MQB evo / Magna units send EVERY frame in CAN FD format, even
+// 4-byte ones, and those never reach the classic parse path. While udsLabOwnsRead
+// is true, both receive paths copy frames matching udsWebRespId in here: the classic
+// tap in hdxTapDiagnosticReply() and the FD path in canFdHandleLongFrame().
+extern QueueHandle_t udsLabFdQueue;
+extern volatile bool udsLabOwnsRead; // the serial lab (not /api/uds/read) has the read in flight
+extern volatile bool udsLabSendFd;   // lab sends requests / flow control as CAN FD frames (UDSFD 1)
 extern volatile uint32_t udsManualLastMs; // millis() of the last web / serial-lab UDS request (0 = none); background pollers back off (V11.00.10)
 
 // ---- Haldex-bus diagnostic addressing ---------------------------------------
@@ -840,8 +883,9 @@ struct HdxRxStat
   uint32_t count;
   uint32_t lastMs;
   uint16_t periodMs; // interval between the last two frames of this ID
-  uint8_t dlc;
+  uint8_t dlc;  // payload length (up to 64 on a CAN FD frame; only the first 8 bytes are kept)
   uint8_t extd;
+  uint8_t fd;   // V11.00.19: CAN FD format frame (FD board)
   uint8_t data[8];
 };
 extern HdxRxStat hdxRxStats[HDX_RX_STATS_MAX];

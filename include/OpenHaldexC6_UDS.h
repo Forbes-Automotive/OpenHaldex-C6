@@ -11,7 +11,7 @@ namespace OpenHaldexC6
         // copy-tap in the parse task for that bus) instead of the TWAI driver,
         // so the helper never competes with the gateway for frames. Only the
         // bench/no-bridge case should leave it null.
-        explicit UDS(twai_handle_t canBus = twaiBus0, QueueHandle_t rxQueue = nullptr);
+        explicit UDS(uint8_t canBus = CAN_BUS_0, QueueHandle_t rxQueue = nullptr); // CAN_BUS_0 / CAN_BUS_1 (V11.00.19)
 
         // requestId: ECU request listener, usually 0x7E0 (physical) for VW
         // responseId: ECU response source, usually 0x7E8 for VW
@@ -42,7 +42,7 @@ namespace OpenHaldexC6
         bool sendFlowControl(uint32_t canId, uint8_t flowStatus, uint8_t blockSize, uint8_t stMin);
         bool receiveFrame(twai_message_t &frame, uint32_t timeoutMs);
 
-        twai_handle_t _canBus;
+        uint8_t _canBus; // CAN_BUS_0 / CAN_BUS_1
         QueueHandle_t _rxQueue;
     };
 

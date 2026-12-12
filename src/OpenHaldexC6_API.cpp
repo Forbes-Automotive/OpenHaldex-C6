@@ -1,5 +1,7 @@
 #include <OpenHaldexC6_API.h>
 #include <OpenHaldexC6_UDS.h>
+#include <OpenHaldexC6_can.h>      // V11.00.19: canFdActive() for System Info / /api/analyzer
+#include <OpenHaldexC6_Analyzer.h> // V11.00.19: /api/analyzer
 #include <OpenHaldexC6_Calculations.h>
 #include <OpenHaldexC6_WiFi.h>
 #include <OpenHaldexC6_OTA.h> // otaNoteWebActivity()
@@ -264,6 +266,63 @@ static int getCPUUsagePercent()
 // Collect a POST body, then hand it to `done`. The body is gathered in a
 // malloc() buffer because the web server free()s _tempObject when a request
 // ends early (phone dropped mid-upload) - a `new String` there leaked its text.
+// ---- /api/analyzer (V11.00.19) ----
+// SavvyCAN / HaldexTool switching without the Setup page. GET = status. POST either a
+// JSON body {"serial":true|false, "wifi":true|false} or query parameters
+// (/api/analyzer?serial=1, ?wifi=1, ?off=1) with no body. serial = the USB port speaks
+// GVRET (the serial lab stands down), wifi = GVRET / SLCAN on TCP port 23. The two are
+// mutually exclusive; neither is saved, so a reset turns both off.
+static void analyzerStatusJson(JsonDocument &d)
+{
+    d["ok"] = true;
+    d["serial"] = analyzerSerial;
+    d["wifi"] = analyzerMode;
+    d["protocol"] = (analyzerProtocol == ANALYZER_PROTOCOL_LAWICEL) ? "slcan" : "gvret";
+    d["tcpPort"] = 23;
+    d["dropped"] = analyzerDroppedFrames();
+    d["boardRev"] = boardRev;
+    d["canFd"] = canFdActive();
+    d["busKbps"] = canBusSpeedKbps;
+    if (boardRev == BOARD_REV_CANFD)
+    {
+        d["fdArbKbps"] = canFdArbKbps;
+        d["fdDataFactor"] = canFdDataFactor;
+    }
+}
+
+static void analyzerApply(int serial, int wifi)
+{
+    // Off first, then on, so {"serial":true,"wifi":false} ends with serial on.
+    if (serial == 0) setAnalyzerSerialMode(false);
+    if (wifi == 0) setAnalyzerMode(false);
+    if (serial == 1) setAnalyzerSerialMode(true);
+    if (wifi == 1) setAnalyzerMode(true);
+}
+
+static void analyzerIncoming(AsyncWebServerRequest *request, const String &body)
+{
+    JsonDocument data;
+    if (deserializeJson(data, body) != DeserializationError::Ok)
+    {
+        sendError(request, 400, "Invalid JSON");
+        return;
+    }
+    const int serial = data["serial"].is<bool>() ? (data["serial"].as<bool>() ? 1 : 0) : -1;
+    const int wifi = data["wifi"].is<bool>() ? (data["wifi"].as<bool>() ? 1 : 0) : -1;
+    analyzerApply(serial, wifi);
+    JsonDocument resp;
+    analyzerStatusJson(resp);
+    sendJSON(request, 200, resp);
+}
+
+static int analyzerQueryFlag(AsyncWebServerRequest *request, const char *name)
+{
+    if (!request->hasParam(name))
+        return -1;
+    const String v = request->getParam(name)->value();
+    return (v == "1" || v == "true" || v == "on") ? 1 : 0;
+}
+
 static void parseJSON(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total, void (*done)(AsyncWebServerRequest *, const String &))
 {
     if (index == 0)
@@ -830,7 +889,9 @@ static void settingsOutgoing(AsyncWebServerRequest *request)
     data["lockReleaseEnabled"] = lockReleaseEnabled;
     data["steeringScaleEnabled"] = steeringScaleEnabled;
     data["FW_VERSION"] = FW_VERSION;
-    data["boardVersion"] = BOARD_VERSION; // "1.0" -> System Info "V1.0"
+    data["boardVersion"] = (boardRev == BOARD_REV_CANFD) ? BOARD_VERSION " CAN FD" : BOARD_VERSION; // "1.0" -> System Info "V1.0"
+    data["boardRev"] = boardRev;          // V11.00.19: 1 = TWAI board, 2 = CAN FD board (readBoardRev at boot)
+    data["canFdActive"] = canFdActive();  // FD board with both MCP2518FDs running
     data["backupLayout"] = BACKUP_LAYOUT; // V11.00.14: /api/backup exists (the page checks before using it)
 
     // bools
@@ -1682,7 +1743,7 @@ void setupAPI()
                      udsWebBus = bus;
                      udsWebRespId = responseId;
 
-                     OpenHaldexC6::UDS uds(bus ? twaiBus1 : twaiBus0, udsWebRxQueue);
+                     OpenHaldexC6::UDS uds(bus ? CAN_BUS_1 : CAN_BUS_0, udsWebRxQueue);
                      uint8_t buffer[256];
                      size_t bufferLen = sizeof(buffer);
                      const bool ok = uds.readDataByIdentifier(requestId, responseId, did, buffer, bufferLen, 300);
@@ -1805,6 +1866,32 @@ void setupAPI()
         [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total)
         {
             parseJSON(request, data, len, index, total, modeIncoming);
+        });
+
+    // V11.00.19: GET / POST /api/analyzer - SavvyCAN / HaldexTool analyzer switching (see analyzerIncoming)
+    webServer.on("/api/analyzer", HTTP_GET, [](AsyncWebServerRequest *request)
+                 {
+                     JsonDocument resp;
+                     analyzerStatusJson(resp);
+                     sendJSON(request, 200, resp); });
+    webServer.on(
+        "/api/analyzer", HTTP_POST, [](AsyncWebServerRequest *request)
+        {
+            if (request->contentLength() > 0)
+                return; // JSON body: answered by the body handler below
+            int serial = analyzerQueryFlag(request, "serial");
+            int wifi = analyzerQueryFlag(request, "wifi");
+            if (analyzerQueryFlag(request, "off") == 1)
+                serial = wifi = 0;
+            analyzerApply(serial, wifi);
+            JsonDocument resp;
+            analyzerStatusJson(resp);
+            sendJSON(request, 200, resp);
+        },
+        nullptr,
+        [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total)
+        {
+            parseJSON(request, data, len, index, total, analyzerIncoming);
         });
 
     // POST /api/tune - update throttle/speed/lock arrays

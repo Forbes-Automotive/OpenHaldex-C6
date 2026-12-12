@@ -56,6 +56,8 @@ static void clearHaldexHealth()
 
 void setupHDX()
 {
+  if (boardRev == BOARD_REV_CANFD)
+    return; // V11.00.19: FD board - the MCP2518FD is set up by canFdSetup() in setupCAN()
   canInstallBus(1, CAN1_TX, CAN1_RX, &twaiBus1); // controller 1 = Haldex
 }
 
@@ -1034,10 +1036,16 @@ static bool hdxTapDiagnosticReply(const twai_message_t &m)
   // (VOLVO_D2_RESPONSE_ALT1/2_ID, canID.h) - the pre-facelift / P1 units may answer there.
   const bool volvoD2Alt = (udsWebRespId == VOLVO_G4_DIAG_RESPONSE_ID) && m.extd &&
                           (m.identifier == VOLVO_D2_RESPONSE_ALT1_ID || m.identifier == VOLVO_D2_RESPONSE_ALT2_ID);
-  if (udsWebRespId != 0 && udsWebBus == 1 && udsWebRxQueue != nullptr &&
-      (m.identifier == udsWebRespId || volvoD2Alt))
+  if (udsWebRespId != 0 && udsWebBus == 1 && (m.identifier == udsWebRespId || volvoD2Alt))
   {
-    if (xQueueSend(udsWebRxQueue, &m, 0) != pdTRUE)
+    if (udsLabOwnsRead && udsLabFdQueue != nullptr)
+    {
+      // V11.00.19: the serial lab's UDSRAW reads replies as CanFdFrames (classic or FD format)
+      CanFdFrame f;
+      canFdFromTwai(m, f);
+      xQueueSend(udsLabFdQueue, &f, 0);
+    }
+    else if (udsWebRxQueue != nullptr && xQueueSend(udsWebRxQueue, &m, 0) != pdTRUE)
     {
       DEBUG("CAN - UDS web tap queue full, dropped frame 0x%03X", (unsigned)m.identifier);
     }
@@ -1077,7 +1085,7 @@ void parseCANHdx(void *arg)
     stackHDX = uxTaskGetStackHighWaterMark(NULL);
 #endif
 
-    if (twai_receive_v2(twaiBus1, &rxMessageHdx, portMAX_DELAY) != ESP_OK)
+    if (!canReceive(CAN_BUS_1, rxMessageHdx, portMAX_DELAY))
     {
       vTaskDelay(pdMS_TO_TICKS(10));
       continue;
@@ -1109,8 +1117,8 @@ void parseCANHdx(void *arg)
       const bool labOwned = labMonTap(rxMessageHdx, 1); // serial-lab MON (bench host diagnostics)
       if (!hdxTapDiagnosticReply(rxMessageHdx) && !labOwned)
       {
-        canTransmit(twaiBus0, &rxMessageHdx);
+        canTransmit(CAN_BUS_0, &rxMessageHdx);
       }
-    } while (twai_receive_v2(twaiBus1, &rxMessageHdx, 0) == ESP_OK);
+    } while (canReceive(CAN_BUS_1, rxMessageHdx, 0));
   }
 }
