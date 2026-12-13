@@ -101,7 +101,7 @@ OpenHaldex-C6 sits between your vehicle and the OEM Haldex controller. It can op
 
 This is the original source of Generation 2, 4 (including GM) and 5 logic - any forks or code copied from this project is NOT the work of Forbes Automotive and therefore we cannot support other work unless it is remains part of this project.
 
-**Supported generations:** Gen1, Gen2, Gen3 (Volvo), Gen4 and Gen5.
+**Supported generations:** Gen1, Gen2, Gen3 (Volvo), Gen4 and Gen5. Gen6 (Magna TorquSplit `08E907554`) is coming in V12.
 
 > [!NOTE]
 > The Volvo and SAAB generations are new in V10 and standalone only for now. See [Volvo & SAAB](#volvo--saab-early-support).
@@ -137,6 +137,7 @@ These two high‑side drivers for brake/handbrake could be repurposed for other 
 - Generation 5 - MQB (0CQ)
 - Generation 5 - PQ (0AY)
 - Generation 5 - MQB (VAQ)
+- Generation 6 - Magna TorquSplit `08E907554` (coming in V12: classic CAN on either board, CAN FD cars such as the RS3 8Y / Golf 8 R need the CAN FD board)
 - Generation 2 - Volvo P2, pre-facelift (early support)
 - Generation 3 - Volvo P2, facelift (early support)
 - Generation 3 - Volvo P1, S40 / V50 AWD (early support)
