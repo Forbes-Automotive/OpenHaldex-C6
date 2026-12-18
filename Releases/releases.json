@@ -3,6 +3,23 @@
   "latest": "11.00.6",
   "releases": [
     {
+      "version": "12.00.3",
+      "channel": "beta",
+      "date": "2026-12-18",
+      "ota": true,
+      "notes": "Beta. Magna TorquSplit: the unit is identified at start-up (also after a swap from a Haldex generation) and only ever gets its own VIN, read from the unit, never the car's - the car's VIN_01 is masked in every mode, Stock included, so a swapped unit can't trip component protection. Controller Disabled is a true passthrough (car's VIN goes through) and asks first on Generation 6. The car's VIN is shown under the generation, and the Magna card shows the unit's VIN per half. Live diagnostics: Gen1 oil temperature, Gen2 oil temperature / pump current / clutch pressure, more Gen4 measuring groups. Not yet car-tested. Everything else as 12.00.0.",
+      "firmware": {
+        "path": "V12.00.3/firmware.bin",
+        "size": 1653424,
+        "sha256": "7dd6e43a48605a03c90d20a6ca71e7db66c741d8793c4820dcfe70d64b9f1761"
+      },
+      "filesystem": {
+        "path": "V12.00.3/littlefs.bin",
+        "size": 458752,
+        "sha256": "58ded81b3eb0f8763f8302ab9862ece044ae355ccbacec6b48f9c6c1a75681f9"
+      }
+    },
+    {
       "version": "11.00.18",
       "channel": "beta",
       "date": "2026-12-08",

@@ -4,16 +4,16 @@ Haldex Controller for Gen1, Gen2, Gen4 and Gen5 Haldex Controllers
 Version: 8.00.5
 */
 
-#include <OpenHaldexC6_defs.h>
-#include <OpenHaldexC6_can.h>
-#include <OpenHaldexC6_EEP.h>
-#include <OpenHaldexC6_IO.h>
-#include <OpenHaldexC6_OTA.h>
-#include <OpenHaldexC6_WiFi.h>
-#include <OpenHaldexC6_Analyzer.h>
-#include <OpenHaldexC6_API.h>
-#include <OpenHaldexC6_ESPNow.h> // live state to can2gauge (and other displays) over ESP-NOW
-#include <OpenHaldexC6_BLE.h>
+#include "ESP/Defs.h"
+#include "CAN/CAN.h"
+#include "ESP/EEP.h"
+#include "IO/IO.h"
+#include "UI/OTA.h"
+#include "UI/WiFiSetup.h"
+#include "UI/Analyzer.h"
+#include "UI/API.h"
+#include "UI/ESPNow.h" // live state to can2gauge (and other displays) over ESP-NOW
+#include "UI/Bluetooth.h"
 #include <ESPmDNS.h> // for mDNS responder to allow openhaldex.local access to the web UI without needing to know the IP address
 #include "esp_pm.h"  // for power management when CAN sleep enabled
 #include "esp_heap_caps.h"
@@ -30,11 +30,14 @@ static void printMemoryReport()
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
         (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
-  twai_status_info_t s0 = {}, s1 = {};
-  twai_get_status_info_v2(twaiBus0, &s0);
-  twai_get_status_info_v2(twaiBus1, &s1);
-  DEBUG("MEM: CAN rx missed/overrun chassis %lu/%lu, haldex %lu/%lu",
-        s0.rx_missed_count, s0.rx_overrun_count, s1.rx_missed_count, s1.rx_overrun_count);
+  if (boardRev == BOARD_REV_TWAI) // native TWAI counters only exist on the original PCB (FD board: serial lab FDSTAT)
+  {
+    twai_status_info_t s0 = {}, s1 = {};
+    twai_get_status_info_v2(twaiBus0, &s0);
+    twai_get_status_info_v2(twaiBus1, &s1);
+    DEBUG("MEM: CAN rx missed/overrun chassis %lu/%lu, haldex %lu/%lu",
+          s0.rx_missed_count, s0.rx_overrun_count, s1.rx_missed_count, s1.rx_overrun_count);
+  }
   const UBaseType_t n = uxTaskGetNumberOfTasks();
   TaskStatus_t *ts = static_cast<TaskStatus_t *>(malloc(n * sizeof(TaskStatus_t)));
   if (ts == nullptr)
@@ -66,9 +69,12 @@ void setup()
   DEBUG("OpenHaldex-C6 Launching..."); // debug message to indicate startup
 #endif
 
+  readBoardRev();   // V11.00.19: which PCB (TWAI board or CAN FD board) - before any pin is driven
   readEEP();        // read previously stored settings in EEPROM
+  magnaIdentifyBoot(); // V12.00.3: Magna saved or fresh flash -> Bus 1 held until the unit is identified (before CAN starts)
   setupIO();        // setup IO
-  setupCAN();       // bring CAN online
+  setupCAN();       // bring CAN online (native TWAI, or the two MCP2518FDs on the CAN FD board)
+  magnaInit();      // V12.00.0: Magna state neutral before the frame task can run gen 60 / 61
   const bool selfTest = bootSelfTestCheck(); // mode button held at power-up? LED colour cycle, waits for release (before setupButtons)
   setupButtons();   // setup mode & external mode buttons
   setupTasks();     // setup tasks
@@ -133,7 +139,7 @@ void loop()
   }
 #endif
 
-  { // loop counter 0..5 - Gen4.1 standalone sends it in one frame (StandaloneCAN.cpp)
+  { // loop counter 0..5 - Gen4.1 standalone sends it in one frame (CAN/Standalone/GM.cpp)
     tempCounter++;
     if (tempCounter > 5)
     {

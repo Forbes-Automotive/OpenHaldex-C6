@@ -294,7 +294,10 @@ async function fetchJson(url, options) {
 }
 
 // Volvo / SAAB generations (V10.00.0) and the CAN bus speed each one needs
-const DRIVE_MODE_GENS = [50, 51, 52]; // Gen5 VW (MQB): the car's drive mode select is read
+const DRIVE_MODE_GENS = [50, 51, 52, 60, 61]; // Gen5 VW (MQB) + Magna (V12.00.0): the car's drive mode select is read
+const MAGNA_GENS = [60, 61]; // V12.00.0 Magna TorquSplit: 60 = classic CAN, 61 = CAN FD (FD board only)
+let _magnaFdBoard = false;    // FD board with both controllers up (gen 61 possible)
+let _magnaPollTimer = null;
 const VOLVO_SAAB_GENERATIONS = [21, 3, 31, 43, 44, 53]; // 53 = Volvo Gen5 SPC (V11.00.0), 31 = Volvo P1 (V11.00.1)
 let _canSpeedKbps = 500; // speed the controller is running at (from /api/settings)
 
@@ -324,6 +327,10 @@ function updateVolvoSaabHint(gen) {
       p1Card.style.display = "none";
     }
   }
+  // Magna TorquSplit card (V12.00.0)
+  const magnaCard = document.getElementById("magnaCard");
+  if (magnaCard) magnaCard.style.display = MAGNA_GENS.includes(gen) ? "" : "none";
+  if (MAGNA_GENS.includes(gen)) magnaRefresh();
   // Wheel Slip card (V11.00.12): only where the car's wheel speeds are decoded
   const slipCard = document.getElementById("wheelSlipCard");
   if (slipCard) slipCard.style.display = SLIP_GENS.includes(gen) ? "" : "none";
@@ -388,6 +395,21 @@ async function initStoredSettings() {
       showNotification("Haldex generation not set (" + data.haldexGeneration + ") - pick it in Settings", "error");
     }
     _canSpeedKbps = data.canSpeedKbps || 500;
+    // V12.00.0: Magna CAN FD (61) only on the CAN FD board
+    _magnaFdBoard = data.boardRev === 2 && data.canFdActive === true;
+    {
+      if (data.magnaBuilt === false) { // V12.00.3: firmware built without gen 60 / 61
+        genSelect.querySelectorAll('option[value="60"],option[value="61"]').forEach(o => o.remove());
+        _magnaFdBoard = true; // nothing to warn about
+      }
+      const fdOpt = genSelect.querySelector('option[value="61"]');
+      if (fdOpt) fdOpt.disabled = !_magnaFdBoard && data.haldexGeneration !== 61;
+      const fdHint = document.getElementById("genMagnaFdHint");
+      if (fdHint) fdHint.style.display = _magnaFdBoard ? "none" : "";
+      const tm = document.getElementById("magnaTorqueMode");
+      if (tm && typeof data.magnaTorqueMode === "number") tm.value = String(data.magnaTorqueMode);
+      magnaShowAddSettings(data);
+    }
     updateVolvoSaabHint(data.haldexGeneration || 1);
     document.getElementById("tcForceModeValue").value     = data.tcForceModeValue     ?? 2;
     document.getElementById("hazardForceModeValue").value  = data.hazardForceModeValue  ?? 2;
@@ -497,7 +519,7 @@ async function initStoredSettings() {
       data.broadcastOpenHaldexOverCAN || false;
     document.getElementById("espNowEnabled").checked = data.espNowEnabled !== false;
     document.getElementById("espNowControl").checked = data.espNowControl !== false;
-    document.getElementById("canRelay").value = data.canRelay ?? 0;
+    showCanRelaySetting(data.canRelay ?? 0);
 
     document.getElementById("disableOnboardButton").checked =
       data.disableOnboardButton || false;
@@ -763,6 +785,23 @@ async function refreshStatus() {
       data.freeHeap / 1024,
     );
 
+    // V12.00.3: the car's VIN (read from the chassis bus, never passed to the unit)
+    const carVinEl = document.getElementById("carVinLine");
+    if (carVinEl) {
+      carVinEl.textContent = "Car VIN: " + (data.carVin || "--");
+      carVinEl.style.display = data.carVin ? "" : "none";
+    }
+    // V12.00.3: a Magna was found while a Haldex generation was set - the firmware switched; follow it once
+    if (data.magnaSeenLater && MAGNA_GENS.includes(data.haldexGen) && data.haldexGen !== _haldexGeneration) {
+      const genSelect = document.getElementById("haldexGeneration");
+      if (genSelect) genSelect.value = String(data.haldexGen);
+      _haldexGeneration = data.haldexGen;
+      rememberGeneration(_haldexGeneration);
+      updateVolvoSaabHint(_haldexGeneration);
+      refreshFrameBlocks();
+      showNotification("Magna TorquSplit found - generation " + data.haldexGen + " selected", "success");
+    }
+
     document.getElementById("haldexState").textContent =
       data.haldexState === undefined || data.haldexState === null
         ? "--"
@@ -797,8 +836,31 @@ async function refreshStatus() {
     const udsCard = document.getElementById("udsDataCard");
     const kwpCard = document.getElementById("kwpDataCard");
     const fordCard = document.getElementById("fordDataCard");
+    const magnaDataCard = document.getElementById("magnaDataCard");
     if (fordCard) fordCard.style.display = data.ford ? "" : "none";
-    if (data.ford) {
+    if (magnaDataCard) magnaDataCard.style.display = data.magna ? "" : "none";
+    if (data.magna) {
+      // V12.00.0 Magna TorquSplit: both halves (replaces the Haldex Data card)
+      if (haldexDataCard) haldexDataCard.style.display = "none";
+      if (udsCard) udsCard.style.display = "none";
+      if (kwpCard) kwpCard.style.display = "none";
+      const m = data.magna;
+      const fix = (v, d) => (v === null || v === undefined ? "--" : Number(v).toFixed(d));
+      const pairs = [["Lock", "pct", 0], ["Nm", "nm", 0], ["Pos", "position", 0], ["ActTemp", "actTemp", 1], ["ClutchTemp", "clutchTemp", 1]];
+      pairs.forEach(([id, key, d]) => {
+        document.getElementById("magna" + id + "L").textContent = fix(m.left?.[key], d);
+        document.getElementById("magna" + id + "R").textContent = fix(m.right?.[key], d);
+      });
+      document.getElementById("magnaMotorA").textContent = fix(m.motorA, 2);
+      document.getElementById("magnaSupplyV").textContent = fix(m.supplyV, 1);
+      const st = document.getElementById("magnaDataStatus");
+      if (st) {
+        st.textContent = data.diagToolActive
+          ? "Paused — external diagnostic tool detected"
+          : (!m.liveDiag ? "Live Diagnostics is off: lock values only."
+            : ((m.left?.connected || m.right?.connected) ? "" : "Connecting…"));
+      }
+    } else if (data.ford) {
       // Ford Kuga (gen 45) KWP live data (V11.00.10). Bar only for the 8V41 DID set (provisional
       // scale); the 9V4N shows the raw DID value.
       if (haldexDataCard) haldexDataCard.style.display = "none";
@@ -865,6 +927,10 @@ async function refreshStatus() {
         kwpTile("kwpClutchValveCurrent", data.kwp.clutchValveCurrent, 2);
         kwpTile("kwpPumpDuty", data.kwp.pumpDuty, 0);
         kwpTile("kwpPumpCurrent", data.kwp.pumpCurrent, 2);
+        kwpTile("kwpVehicleSpeed", data.kwp.vehicleSpeed, 0); // V12.00.2: Gen4 groups 0B / 0C
+        kwpTile("kwpSlipRpm", data.kwp.slipRpm, 0);
+        kwpTile("kwpEngineRpm", data.kwp.engineRpm, 0);
+        kwpTile("kwpPedal", data.kwp.pedal, 0);
         const pLabel = document.getElementById("kwpOilPressureLabel");
         if (pLabel) pLabel.textContent = data.kwp.pressureIsTarget === false ? "Oil Pressure" : "Pressure Target";
         const kwpStatus = document.getElementById("kwpStatus");
@@ -880,7 +946,14 @@ async function refreshStatus() {
               ? "?" : (data.kwp.brakeSwitch ? "pressed" : "off");
             text += " · Brake switch " + brake + " · CAN: engine " + st(cs.engine) + ", ABS " + st(cs.abs) +
               ", cluster " + st(cs.cluster) + ", steering " + st(cs.steering) +
-              (data.kwp.loggedIn === false ? " · pump / valve groups locked (login refused)" : "");
+              (data.kwp.loggedIn === false ? " · pump / valve groups locked (login refused)" : "") +
+              (data.kwp.streamOn ? " · engineering stream on" :
+                (data.kwp.streamStartFails >= 3 ? " · engineering stream did not start" : ""));
+          }
+          if (!data.diagToolActive && data.kwp.connected && data.kwp.faultLevel !== undefined) {
+            // Gen4 group 05 (V12.00.2)
+            text += " · Oil over-temperature " + (data.kwp.overTemp ? "YES" : "no") +
+              " · Vehicle state " + (data.kwp.vehicleState ?? "?") + " · Fault level " + data.kwp.faultLevel;
           }
           kwpStatus.textContent = text;
         }
@@ -911,7 +984,7 @@ async function refreshStatus() {
       updateEngagementGauge(data.lockTarget ?? null, data.lockActual ?? null);
     }
     const traceNow = Date.now();
-    pushLockSample(data.lockTarget, data.lockActual, traceNow);
+    pushLockSample(data.lockTarget, data.lockActual, traceNow, data.lockLeft, data.lockRight);
     if (gaugePrefs.trace) renderLockTrace(traceNow);
     if (!introSweep.active) updateTileGauges();
     lastDashData = data;
@@ -1642,7 +1715,7 @@ async function refreshLiveData() {
         updateEngagementGauge(data.lockTarget ?? null, data.lockActual ?? null);
       }
       const traceNow = Date.now();
-      pushLockSample(data.lockTarget, data.lockActual, traceNow);
+      pushLockSample(data.lockTarget, data.lockActual, traceNow, data.lockLeft, data.lockRight);
       if (gaugePrefs.trace) renderLockTrace(traceNow);
       if (!introSweep.active) updateTileGauges();
       refreshTrace(data); // move the Expert map highlight too
@@ -1700,10 +1773,43 @@ function initModeButtons() {
   }
 }
 
+// Relay CAN Frames to Gauges (V12.00.0): the switch + rate list both drive the one setting,
+// canRelay 0 = off, 1..4 = the rate. Off keeps the last rate picked for the next time it's switched on.
+function canRelayRows(on) {
+  ["canRelay", "canRelayHint"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = on ? "" : "none";
+  });
+}
+
+function showCanRelaySetting(value) {
+  const on = document.getElementById("canRelayOn");
+  const rate = document.getElementById("canRelay");
+  if (!on || !rate) return;
+  const v = parseInt(value) || 0;
+  on.checked = v > 0;
+  if (v > 0) rate.value = String(v);
+  canRelayRows(v > 0);
+}
+
+function initCanRelaySetting() {
+  const on = document.getElementById("canRelayOn");
+  const rate = document.getElementById("canRelay");
+  if (!on || !rate) return;
+  on.addEventListener("change", () => {
+    canRelayRows(on.checked);
+    saveSetting("canRelay", on.checked ? parseInt(rate.value) : 0);
+  });
+  rate.addEventListener("change", () => {
+    if (on.checked) saveSetting("canRelay", parseInt(rate.value));
+  });
+}
+
 // initialise settings with immediate save on change
 function initSettings() {
   // Selects (dropdown menus)
-  const selectIds = ["haldexGeneration", "tcForceModeValue", "hazardForceModeValue", "extBtnForceModeValue", "forceModesPriority", "canRelay"];
+  const selectIds = ["haldexGeneration", "tcForceModeValue", "hazardForceModeValue", "extBtnForceModeValue", "forceModesPriority", "magnaTorqueMode"];
+  initCanRelaySetting(); // canRelay: a switch + rate list (V12.00.0)
   selectIds.forEach((id) => {
     const elem = document.getElementById(id);
     if (elem) {
@@ -1853,6 +1959,13 @@ function initSettings() {
     const elem = document.getElementById(id);
     if (elem) {
       elem.addEventListener("change", async () => {
+        // Controller Disabled is a true passthrough: on a Gen 6 unit the car's VIN reaches it again
+        if (id === "disableController" && elem.checked && (_haldexGeneration === 60 || _haldexGeneration === 61) &&
+            !confirm("Disable the controller?\n\nEverything passes through untouched, including the car's VIN. " +
+              "If this unit came from another car, it may lock itself (component protection) until coded to this car.")) {
+          elem.checked = false;
+          return;
+        }
         if (checkboxCacheMap[id]) checkboxCacheMap[id](elem.checked);
         await saveSetting(id, elem.checked);
         if (id === "isStandalone") refreshFrameBlocks();
@@ -4161,6 +4274,7 @@ function initOtaPage() {
       set("otaFwVersion", i.version + (i.fsVersion && i.fsVersion !== "--" && i.fsVersion !== i.version ? " (web UI " + i.fsVersion + ")" : ""));
       set("otaChip", (i.chipModel || "") + (i.chipRevision ? " rev " + i.chipRevision : ""));
       set("otaPartition", i.partition);
+      set("otaBoard", i.board); // V12.00.0: CAN or CAN FD board ("--" on older firmware)
       set("updInstalled", "v" + i.version);
       window._otaInstalledVersion = i.version;
     });
@@ -4409,6 +4523,9 @@ const BACKUP_GENERAL_KEYS = [
   "slipWheelbaseMm", "slipTrackFrontMm", "slipTrackRearMm", "slipSteeringRatio",
   "canSleepEnabled", "canSleepAggressive", "benchMode", "lpWakeThresholdFps",
   "longLearnNotes", "bleEnabled",
+  // V12.00.0 Magna TorquSplit
+  "magnaTorqueMode", "magnaAddPct", "magnaThrAddOn", "magnaThrAddPct", "magnaThrAddStart",
+  "magnaSteerAddOn", "magnaSteerAddPct", "magnaSteerAddStart", "magnaSteerAddFull", "magnaSteerAddOutside",
 ];
 
 function initBackupRestore() {
@@ -4709,7 +4826,7 @@ function themeColors() {
 // its value straight from that text and needs no extra plumbing.
 // Generations whose wheel speeds give per-corner slip: PQ Bremse_3 (V11.00.12) and MQB ESP_19
 // (46 Land Rover: wheel speeds only give road speed, no per-corner slip - not listed, V11.00.13)
-const SLIP_GENS = [1, 2, 4, 50, 51, 52];
+const SLIP_GENS = [1, 2, 4, 50, 51, 52, 60, 61]; // 60 = Magna classic (ESP_19), 61 = Magna CAN FD (ESC_51)
 // "gens" = the generations that can fill that tile (V11.00.12); no list = every generation.
 const tileForGen = (t) => !t.gens || t.gens.includes(_haldexGeneration);
 const GAUGE_TILES = [
@@ -4729,6 +4846,11 @@ const GAUGE_TILES = [
   { id: "udsClutchPWM",     label: "Pump Duty",    min: 0, max: 100,  unit: "%", gens: [50, 51, 52] },
   { id: "udsClutchTorquePct", label: "Clutch Torque", min: 0, max: 100, unit: "%", gens: [50, 51, 52] },
   { id: "kwpPumpCurrent",   label: "Pump Cur.",    min: 0, max: 5,    unit: "A", gens: [2, 4] },
+  { id: "magnaLockL",       label: "Left Lock",    min: 0, max: 100,  unit: "%", gens: MAGNA_GENS },
+  { id: "magnaLockR",       label: "Right Lock",   min: 0, max: 100,  unit: "%", gens: MAGNA_GENS },
+  { id: "magnaActTempL",    label: "Left Temp",    min: 0, max: 150,  unit: "\u00b0C", gens: MAGNA_GENS },
+  { id: "magnaActTempR",    label: "Right Temp",   min: 0, max: 150,  unit: "\u00b0C", gens: MAGNA_GENS },
+  { id: "magnaMotorA",      label: "Motor Cur.",   min: 0, max: 12,   unit: "A", gens: MAGNA_GENS },
   { id: "fordPumpCurrent",  label: "Pump Cur.",    min: 0, max: 7,    unit: "A", gens: [45] },
   { id: "fordValveCurrent", label: "Valve Cur.",   min: 0, max: 2,    unit: "A", gens: [45] },
   { id: "slipFL",           label: "Slip FL",      min: -50, max: 50, unit: "%", gens: SLIP_GENS },
@@ -5125,13 +5247,26 @@ function resetLockTrace() {
   renderLockTrace(Date.now());
 }
 
-function pushLockSample(target, actual, now) {
-  const hasT = target !== undefined && target !== null && Number.isFinite(Number(target));
-  const hasA = actual !== undefined && actual !== null && Number.isFinite(Number(actual));
-  if (!hasT && !hasA) return;
-  const t = hasT ? Math.max(0, Math.min(100, Number(target))) : null;
-  const a = hasA ? Math.max(0, Math.min(100, Number(actual))) : null;
-  lockTrace.push({ t: now, target: t, actual: a });
+// left / right (V12.00.0): the Magna's two clutch halves; undefined on every other generation
+let lockTraceSplit = false; // the last sample carried left / right: draw them instead of "actual"
+function pushLockSample(target, actual, now, left, right) {
+  const num = (v) => v !== undefined && v !== null && Number.isFinite(Number(v));
+  const clamp = (v) => (num(v) ? Math.max(0, Math.min(100, Number(v))) : null);
+  const split = left !== undefined || right !== undefined;
+  if (split !== lockTraceSplit) {
+    lockTraceSplit = split;
+    lockTrace.length = 0; // generation changed: start the graph again
+    const title = document.getElementById("lockTraceTitle");
+    if (title) {
+      title.innerHTML = split
+        ? 'Lock response (last 15s) — <span class="chart-key actual">left</span> / <span class="chart-key right">right</span> vs <span class="chart-key target">target</span>'
+        : 'Lock response (last 15s) — <span class="chart-key actual">actual</span> vs <span class="chart-key target">target</span>';
+    }
+  }
+  if (!num(target) && !num(actual) && !num(left) && !num(right)) return;
+  const t = clamp(target);
+  const a = split ? clamp(left) : clamp(actual);
+  lockTrace.push({ t: now, target: t, actual: a, right: split ? clamp(right) : null });
   const cutoff = now - TRACE_WINDOW_MS;
   let firstKept = 0;
   while (firstKept < lockTrace.length - 1 && lockTrace[firstKept + 1].t < cutoff) firstKept++;
@@ -5178,6 +5313,20 @@ function renderLockTrace(now) {
       aSeg.push(p);
     }
     flushActual();
+
+    // Magna right half (V12.00.0): a second solid line, no fill
+    if (lockTraceSplit) {
+      let rSeg = "";
+      const flushRight = () => {
+        if (rSeg.trim().split(" ").length >= 2) out += `<polyline points="${rSeg.trim()}" fill="none" stroke="${c.ok}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+        rSeg = "";
+      };
+      for (const p of pts) {
+        if (p.right === null || p.right === undefined) { flushRight(); continue; }
+        rSeg += `${xPix(p.t).toFixed(1)},${yPix(p.right).toFixed(1)} `;
+      }
+      flushRight();
+    }
 
     let seg = "";
     for (const p of pts) {
@@ -5537,6 +5686,319 @@ async function dtcStart(action) {
   await dtcRefresh();
   if (action === "clear") setTimeout(() => dtcStart("read"), 1500); // show what is left (some codes come straight back)
 }
+
+// ---- Magna TorquSplit card (V12.00.0) ----
+
+function magnaHalfText(name, h) {
+  if (!h || !h.present) return name + ": no reply";
+  if (h.pct === null || h.pct === undefined) return name + ": open";
+  return name + ": " + h.pct + " % (~" + h.nm + " Nm)";
+}
+
+function magnaRender(data) {
+  const live = document.getElementById("magnaLive");
+  if (live) live.textContent = data ? magnaHalfText("Left", data.left) + " \u00b7 " + magnaHalfText("Right", data.right) : "Left: -- \u00b7 Right: --";
+  // V12.00.3: identification + the VINs (the unit only ever gets its own VIN, never the car's)
+  const idLine = document.getElementById("magnaIdLine");
+  if (idLine) {
+    const t = { probing: "Unit: looking for it - nothing is sent until it answers",
+                found: "Unit: found (" + (data && data.generation === 61 ? "CAN FD" : "CAN") + ")",
+                needsFd: "Unit: runs CAN FD - needs the CAN FD board (nothing sent)" };
+    idLine.textContent = data && t[data.id] ? t[data.id] : "Unit: --";
+  }
+  const vinLine = document.getElementById("magnaVinLine");
+  if (vinLine) {
+    if (!data) vinLine.textContent = "VIN: --";
+    else {
+      const l = data.vinLeft || "blank", r = data.vinRight || "blank";
+      let v = (data.vinLeft && data.vinLeft === data.vinRight) ? "Unit VIN: " + data.vinLeft : "Unit VIN: L " + l + " / R " + r;
+      if (data.carVin) v += " \u00b7 Car: " + data.carVin + (data.vin && data.carVin !== data.vin ? " (differs - the unit gets its own)" : "");
+      if (data.id === "found" && !data.vin) v += " \u00b7 not sending a VIN (halves blank or different)";
+      vinLine.textContent = v;
+    }
+  }
+  const addNow = document.getElementById("magnaAddNow");
+  if (addNow) addNow.textContent = data && typeof data.addLeft === "number"
+    ? "Adding now: left +" + data.addLeft + " %, right +" + data.addRight + " %"
+    : "Adding now: --";
+  const busy = !!(data && data.unit && data.unit.state === "busy");
+  const canSwitch = !!(data && data.fdBoard) && !busy;
+  ["magnaUnitReadBtn", "magnaUnitClassicBtn", "magnaUnitFdBtn"].forEach((id) => {
+    const b = document.getElementById(id);
+    if (b) b.disabled = !canSwitch;
+  });
+  const calBtn = document.getElementById("magnaCalibrateBtn");
+  if (calBtn) calBtn.disabled = !data || busy;
+  const fdHint = document.getElementById("magnaBusFdHint");
+  if (fdHint) fdHint.style.display = data && data.fdBoard ? "none" : "";
+  magnaTestRender(data);
+  const status = document.getElementById("magnaUnitStatus");
+  if (status && data) {
+    if (busy) status.textContent = "Working - don't switch off...";
+    else status.textContent = (data.unit && data.unit.message) ? data.unit.message : "--";
+  }
+}
+
+async function magnaRefresh() {
+  clearTimeout(_magnaPollTimer);
+  const card = document.getElementById("magnaCard");
+  if (!card || card.style.display === "none") return;
+  let data = null;
+  try {
+    data = await fetchJson("/api/magna");
+  } catch (e) {
+    data = null;
+  }
+  magnaRender(data);
+  const busy = !!(data && data.unit && data.unit.state === "busy");
+  _magnaPollTimer = setTimeout(magnaRefresh, (busy || _magnaTestOn) ? 400 : 1000);
+}
+
+async function magnaUnitStart(action) {
+  if (action === "classic" && !confirm("Set this unit to classic CAN?\n\nEngine off. Both halves restart, then Generation 6 (CAN) is selected.")) return;
+  if (action === "fd" && !confirm("Set this unit back to CAN FD?\n\nEngine off. Both halves restart, then Generation 6 (CAN FD) is selected.")) return;
+  if (action === "calibrate" && !confirm("Run the unit's clutch learn on both halves?\n\nCar stopped. Both clutches open while it runs (about 20 s).")) return;
+  const r = await fetchJson(action === "calibrate" ? "/api/magna/calibrate" : "/api/magna/unit/" + action, { method: "POST" });
+  if (r && r.ok === false && r.error) showNotification(r.error, "error");
+  magnaRefresh();
+  if (action === "classic" || action === "fd") magnaWatchGeneration();
+}
+
+// After a bus change the firmware picks gen 60 / 61 itself: follow it once the job ends
+async function magnaWatchGeneration() {
+  for (let i = 0; i < 60; i++) {
+    await new Promise((res) => setTimeout(res, 1000));
+    const d = await fetchJson("/api/magna").catch(() => null);
+    if (!d || !d.unit || d.unit.state === "busy") continue;
+    if (d.generation !== _haldexGeneration && MAGNA_GENS.includes(d.generation)) {
+      const genSelect = document.getElementById("haldexGeneration");
+      if (genSelect) genSelect.value = String(d.generation);
+      _haldexGeneration = d.generation;
+      rememberGeneration(_haldexGeneration);
+      updateVolvoSaabHint(_haldexGeneration);
+      refreshFrameBlocks();
+    }
+    return;
+  }
+}
+
+// Side Test (V12.00.0): drive each clutch on its own for a demonstration. While it runs the page posts the two
+// values every second (the keep-alive); the firmware drops the test 2.5 s after the last one, so closing the page,
+// a sleeping phone or lost WiFi all end it. Never saved.
+let _magnaTestOn = false;
+let _magnaTestTimer = null;
+
+function magnaTestValue(id) {
+  const el = document.getElementById(id);
+  return el ? parseInt(el.value) || 0 : 0;
+}
+
+function magnaTestButton() {
+  const btn = document.getElementById("magnaTestBtn");
+  if (btn) btn.textContent = _magnaTestOn ? "Stop Side Test" : "Start Side Test";
+}
+
+async function magnaTestSend() {
+  if (!_magnaTestOn) return;
+  const r = await fetchJson("/api/magna/test/run?left=" + magnaTestValue("magnaTestLeft") +
+    "&right=" + magnaTestValue("magnaTestRight"), { method: "POST" });
+  if (!r || r.ok === false) {
+    magnaTestStop(false);
+    showNotification(r && r.error ? r.error : "Side Test stopped - no answer", "error");
+  }
+}
+
+function magnaTestStart() {
+  if (!confirm("Start the Side Test?\n\nEach clutch goes to the % set here, over the mode. Car stopped or on a lift.\n" +
+               "It stops when you press Stop or leave the page.")) return;
+  _magnaTestOn = true;
+  magnaTestButton();
+  magnaTestSend();
+  clearInterval(_magnaTestTimer);
+  _magnaTestTimer = setInterval(magnaTestSend, 1000);
+}
+
+async function magnaTestStop(tell = true) {
+  const was = _magnaTestOn;
+  _magnaTestOn = false;
+  clearInterval(_magnaTestTimer);
+  _magnaTestTimer = null;
+  magnaTestButton();
+  if (tell && was) await fetchJson("/api/magna/test/stop", { method: "POST" });
+}
+
+// Show what the unit reports while the test runs (status frames, per half)
+function magnaTestRender(data) {
+  const el = document.getElementById("magnaTestStatus");
+  if (!el) return;
+  if (_magnaTestOn && data && data.test && !data.test.on) magnaTestStop(false); // firmware ended it (timeout, job)
+  magnaTestView(data);
+  if (!_magnaTestOn || !data) { el.textContent = ""; return; }
+  const half = (h) => (!h || !h.present) ? "no reply" : (h.pct === null || h.pct === undefined) ? "open" : h.pct + " %";
+  el.textContent = "Running. Unit reports left " + half(data.left) + ", right " + half(data.right) + ".";
+}
+
+// Requested vs applied, per half: requested = the lock % we ask for (pinned during the test),
+// applied = what the unit reports. Bars now, plus a 30 s strip chart.
+const _magnaTestHist = []; // { t, rl, al, rr, ar } (null = half not heard)
+const MAGNA_TEST_HIST_MS = 30000;
+
+function magnaTestView(data) {
+  const reqOf = (p) => (typeof p === "number" ? p : null);
+  const actOf = (h) => (!h || !h.present) ? null : (typeof h.pct === "number" ? h.pct : 0);
+  const req = data && Array.isArray(data.request) ? data.request : [];
+  const rl = data ? reqOf(req[0]) : null, rr = data ? reqOf(req[1]) : null;
+  const al = data ? actOf(data.left) : null, ar = data ? actOf(data.right) : null;
+  [["L", rl, al], ["R", rr, ar]].forEach(([s, req, act]) => {
+    const fill = document.getElementById("magnaTestAct" + s);
+    const mark = document.getElementById("magnaTestReq" + s);
+    const num = document.getElementById("magnaTestNum" + s);
+    if (fill) fill.style.width = (act === null ? 0 : act) + "%";
+    if (mark) { mark.style.left = (req === null ? 0 : req) + "%"; mark.style.display = req === null ? "none" : ""; }
+    if (num) num.textContent = "req " + (req === null ? "--" : req + "%") + " \u00b7 unit " + (act === null ? "--" : act + "%");
+  });
+  const now = Date.now();
+  if (data) _magnaTestHist.push({ t: now, rl, al, rr, ar });
+  while (_magnaTestHist.length && now - _magnaTestHist[0].t > MAGNA_TEST_HIST_MS) _magnaTestHist.shift();
+  magnaTestChart(now);
+}
+
+function magnaTestChart(now) {
+  const svgEl = document.getElementById("magnaTestChart");
+  if (!svgEl) return;
+  const c = themeColors();
+  const W = 320, H = 130, mL = 30, mR = 8, mT = 8, mB = 18;
+  const plotW = W - mL - mR, plotH = H - mT - mB;
+  const xOf = (t) => mL + (1 - (now - t) / MAGNA_TEST_HIST_MS) * plotW;
+  const yOf = (p) => mT + (1 - Math.max(0, Math.min(100, p)) / 100) * plotH;
+  let svg = "";
+  [0, 50, 100].forEach((p) => {
+    const y = yOf(p).toFixed(1);
+    svg += `<line x1="${mL}" y1="${y}" x2="${W - mR}" y2="${y}" stroke="${c.line}" stroke-width="1"/>`;
+    svg += `<text x="${mL - 5}" y="${(yOf(p) + 3).toFixed(1)}" text-anchor="end" font-size="9" fill="${c.muted}">${p}%</text>`;
+  });
+  svg += `<text x="${mL}" y="${H - 4}" font-size="9" fill="${c.muted}">-30 s</text>`;
+  svg += `<text x="${W - mR}" y="${H - 4}" text-anchor="end" font-size="9" fill="${c.muted}">now</text>`;
+  // one polyline per unbroken run (a half not heard breaks the line)
+  const line = (key, color, dash) => {
+    let run = [];
+    const flush = () => {
+      if (run.length > 1) svg += `<polyline points="${run.join(" ")}" fill="none" stroke="${color}" stroke-width="${dash ? 1.5 : 2.2}"` +
+        (dash ? ` stroke-dasharray="4 3"` : "") + ` stroke-linejoin="round"/>`;
+      run = [];
+    };
+    _magnaTestHist.forEach((p) => {
+      if (p[key] === null) { flush(); return; }
+      run.push(`${xOf(p.t).toFixed(1)},${yOf(p[key]).toFixed(1)}`);
+    });
+    flush();
+  };
+  line("rl", c.accent, true);
+  line("rr", c.accent2, true);
+  line("al", c.accent, false);
+  line("ar", c.accent2, false);
+  svgEl.innerHTML = svg;
+}
+
+function magnaTestSetSlider(id, v) {
+  const el = document.getElementById(id);
+  const label = document.getElementById(id + "Value");
+  if (el) el.value = v;
+  if (label) label.textContent = v;
+}
+
+function initMagnaTest() {
+  const pair = { magnaTestLeft: "magnaTestRight", magnaTestRight: "magnaTestLeft" };
+  const linked = () => { const l = document.getElementById("magnaTestLink"); return !!(l && l.checked); };
+  ["magnaTestLeft", "magnaTestRight"].forEach((id) => {
+    const el = document.getElementById(id);
+    const label = document.getElementById(id + "Value");
+    if (!el) return;
+    el.addEventListener("input", () => {
+      if (label) label.textContent = el.value;
+      if (linked()) magnaTestSetSlider(pair[id], el.value); // Move Both Together
+    });
+    el.addEventListener("change", () => magnaTestSend()); // applied at once while running
+  });
+  const link = document.getElementById("magnaTestLink");
+  if (link) link.addEventListener("change", () => {
+    if (!link.checked) return;
+    const l = magnaTestValue("magnaTestLeft"), r = magnaTestValue("magnaTestRight");
+    const v = Math.max(l, r); // linking starts both from the higher one
+    magnaTestSetSlider("magnaTestLeft", v);
+    magnaTestSetSlider("magnaTestRight", v);
+    magnaTestSend();
+  });
+  document.querySelectorAll("[data-magna-test]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const [l, r] = b.dataset.magnaTest.split(",");
+      if (l !== r && link) link.checked = false; // Left / Right only: the sides go apart
+      magnaTestSetSlider("magnaTestLeft", l);
+      magnaTestSetSlider("magnaTestRight", r);
+      if (_magnaTestOn) magnaTestSend();
+    });
+  });
+  const btn = document.getElementById("magnaTestBtn");
+  if (btn) btn.addEventListener("click", () => (_magnaTestOn ? magnaTestStop() : magnaTestStart()));
+  // leaving the page (or the phone locking) ends it straight away rather than after the 2.5 s timeout
+  const leave = () => { if (_magnaTestOn) { navigator.sendBeacon && navigator.sendBeacon("/api/magna/test/stop"); magnaTestStop(false); } };
+  window.addEventListener("pagehide", leave);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") leave(); });
+}
+
+// Add Lock (V12.00.0): sliders show the value while dragging and save on release
+const MAGNA_ADD_RANGES = ["magnaAddPct", "magnaThrAddPct", "magnaThrAddStart", "magnaSteerAddPct", "magnaSteerAddStart", "magnaSteerAddFull"];
+const MAGNA_ADD_TOGGLES = ["magnaThrAddOn", "magnaSteerAddOn", "magnaSteerAddOutside"];
+
+function magnaAddBoxes() {
+  const thr = document.getElementById("magnaThrAddOn");
+  const steer = document.getElementById("magnaSteerAddOn");
+  const thrBox = document.getElementById("magnaThrAddBox");
+  const steerBox = document.getElementById("magnaSteerAddBox");
+  if (thrBox && thr) thrBox.style.display = thr.checked ? "" : "none";
+  if (steerBox && steer) steerBox.style.display = steer.checked ? "" : "none";
+}
+
+function magnaShowAddSettings(data) {
+  MAGNA_ADD_RANGES.forEach((id) => {
+    const el = document.getElementById(id);
+    const label = document.getElementById(id + "Value");
+    if (el && typeof data[id] === "number") {
+      el.value = data[id];
+      if (label) label.textContent = data[id];
+    }
+  });
+  MAGNA_ADD_TOGGLES.forEach((id) => {
+    const el = document.getElementById(id);
+    if (el && typeof data[id] === "boolean") el.checked = data[id];
+  });
+  magnaAddBoxes();
+}
+
+function initMagna() {
+  MAGNA_ADD_RANGES.forEach((id) => {
+    const el = document.getElementById(id);
+    const label = document.getElementById(id + "Value");
+    if (!el) return;
+    el.addEventListener("input", () => { if (label) label.textContent = el.value; });
+    el.addEventListener("change", () => saveSetting(id, parseInt(el.value)));
+  });
+  MAGNA_ADD_TOGGLES.forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("change", () => {
+      magnaAddBoxes();
+      saveSetting(id, el.checked);
+    });
+  });
+  initMagnaTest();
+  const map = { magnaUnitReadBtn: "read", magnaUnitClassicBtn: "classic", magnaUnitFdBtn: "fd", magnaCalibrateBtn: "calibrate" };
+  Object.keys(map).forEach((id) => {
+    const b = document.getElementById(id);
+    if (b) b.addEventListener("click", () => magnaUnitStart(map[id]));
+  });
+}
+document.addEventListener("DOMContentLoaded", initMagna);
 
 function initDtc() {
   const readBtn = document.getElementById("dtcReadBtn");

@@ -13,6 +13,13 @@
 //                            nonce must be the one in the latest status: OpenHaldex picks a new random nonce at boot
 //                            and after every command it accepts, so a recorded command can never be played again.
 //                            The result comes back in the next status (ackSrc / ackSeq / ackResult).
+// OpenHaldex -> broadcast   OHX_MAGNA (V12.00.0) straight after each OHX_STATUS while a Magna TorquSplit generation
+//                            (60 / 61) is selected: both clutch halves. A new type, so a gauge that only knows
+//                            OHX_STATUS skips it (OHX_PROTO unchanged: the status layout did not change).
+// gauge -> broadcast        OHX_HELLO (V12.00.0) every OHX_HELLO_MS while the gauge is listening to an OpenHaldex. It
+//                            is how OpenHaldex knows a gauge is there: one heard in the last OHX_HELLO_HOLD_MS counts as
+//                            a connection, so the idle WiFi shutdown (no phone on the AP, car parked) keeps the radio on.
+//                            Not signed - all it can do is keep the WiFi up. A new type: older firmware ignores it.
 // Both ends must be on the same WiFi channel: in the car both APs default to channel 1; if either joins a home network
 // (bridge mode) the other must join the same one.
 // ---------------------------------------------------------------------------
@@ -30,7 +37,12 @@ enum ohxType_t : uint8_t
 {
   OHX_T_STATUS = 1,
   OHX_T_COMMAND = 2,
+  OHX_T_MAGNA = 3, // OhxMagna, V12.00.0
+  OHX_T_HELLO = 4, // OhxHello, V12.00.0: gauge -> OpenHaldex "I'm listening"
 };
+
+#define OHX_HELLO_MS 2000       // gauge: send OHX_HELLO this often while listening
+#define OHX_HELLO_HOLD_MS 10000 // OpenHaldex: a gauge heard this recently is a connection
 
 // flags[0]
 #define OHX_F0_STANDALONE 0x01
@@ -62,6 +74,25 @@ enum ohxType_t : uint8_t
 // flags[3]
 #define OHX_F3_ASR_OFF 0x01
 #define OHX_F3_USE_CAN 0x02     // standalone: 'Use CAN if Available' is on (the car's CAN is still read, so Expert can run)
+
+// OhxMagna.flags
+#define OHX_MG_LEFT 0x01       // left half's status frame heard (lockPct[0] / nm[0] valid)
+#define OHX_MG_RIGHT 0x02      // right half's status frame heard
+#define OHX_MG_LIVE_L 0x04     // left half answering live diagnostics (position / temperatures valid)
+#define OHX_MG_LIVE_R 0x08     // right half answering live diagnostics (+ motorMa / supplyMv)
+#define OHX_MG_CAL 0x10        // the unit's calibration is running
+#define OHX_MG_BUSY 0x20       // a unit job (calibration / bus switch / read) is running
+#define OHX_MG_PINNED 0x40     // lock request mode: exactly (else "at least")
+#define OHX_MG_WARN 0x80       // a Magna warning is up (no status / not engaging / parked open / faults): see warn
+// OhxMagna.warn
+#define OHX_MW_NO_L 0x01       // no status from the left half
+#define OHX_MW_NO_R 0x02
+#define OHX_MW_NOT_ENG_L 0x04  // asked for lock, the half reports 0
+#define OHX_MW_NOT_ENG_R 0x08
+#define OHX_MW_PARKED_L 0x10   // parked fully open with the engine running
+#define OHX_MW_PARKED_R 0x20
+#define OHX_MW_FAULTS 0x40     // failing fault codes (faults[])
+#define OHX_MW_CRITICAL 0x80   // one of them stops the unit actuating
 
 enum ohxCmd_t : uint8_t
 {
@@ -137,6 +168,27 @@ struct __attribute__((packed)) OhxStatus
   char name[24];          // its AP SSID
 };
 
+// Magna TorquSplit, both halves ([0] left, [1] right). Sent with the same seq as the status just before it.
+struct __attribute__((packed)) OhxMagna
+{
+  OhxHdr h;               // type OHX_T_MAGNA
+  uint8_t seq;            // = the OhxStatus seq it follows
+  uint8_t generation;     // 60 classic CAN / 61 CAN FD
+  uint8_t flags;          // OHX_MG_*
+  uint8_t lockPct[2];     // % of each half's capacity, OHX_NONE8 when not heard
+  uint16_t nm[2];         // estimated Nm (unproven), OHX_NONE16
+  uint8_t window[4];      // our last lock request, raw (unit scale; left in [0..1], right in [2..3])
+  uint8_t addPct[2];      // Add Lock applied this cycle, %
+  int16_t position[2];    // actuator position (raw, signed: ~0 open end stop, ~1300 rest), OHX_NONE_T
+  int16_t actTemp[2];     // 0.1 C actuator temperature, OHX_NONE_T
+  int16_t clutchTemp[2];  // 0.1 C clutch-side temperature, OHX_NONE_T
+  uint16_t motorMa;       // right half's motor current mA, OHX_NONE16
+  uint16_t supplyMv;      // right half's supply mV, OHX_NONE16
+  uint8_t warn;           // OHX_MW_*
+  uint8_t faults[2];      // failing fault codes per half, OHX_NONE8 = not read (Live Diagnostics off)
+  uint8_t spare[1];
+};
+
 struct __attribute__((packed)) OhxCommand
 {
   OhxHdr h;
@@ -147,5 +199,15 @@ struct __attribute__((packed)) OhxCommand
   uint8_t hmac[8];
 };
 
+// gauge -> broadcast "I'm listening" (keeps OpenHaldex's WiFi up)
+struct __attribute__((packed)) OhxHello
+{
+  OhxHdr h;       // type OHX_T_HELLO
+  uint8_t seq;    // the sender's own counter
+  uint8_t spare[3];
+};
+
 static_assert(sizeof(OhxStatus) <= 250, "OHX status must fit one ESP-NOW v1 packet");
 static_assert(sizeof(OhxCommand) == 22, "OHX command layout");
+static_assert(sizeof(OhxMagna) == 39, "OHX Magna layout");
+static_assert(sizeof(OhxHello) == 8, "OHX hello layout");
