@@ -9,7 +9,7 @@
     <meta http-equiv="Expires" content="0">
 
     <title>OpenHaldex-C6</title>
-    <link rel="stylesheet" href="style.css?v=20261122b">
+    <link rel="stylesheet" href="style.css?v=20261218b">
 
     <!-- Favicons -->
     <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
@@ -98,7 +98,7 @@
                     </div>
                     <div class="engagement-steering-note" id="steeringReductionNote" style="display:none;"></div>
                     <div class="chart-wrap" id="lockTraceWrap">
-                        <div class="chart-title">Lock response (last 15s) — <span class="chart-key actual">actual</span> vs <span class="chart-key target">target</span></div>
+                        <div class="chart-title" id="lockTraceTitle">Lock response (last 15s) — <span class="chart-key actual">actual</span> vs <span class="chart-key target">target</span></div>
                         <svg class="strip-chart" id="lockTraceSvg" viewBox="0 0 320 150" preserveAspectRatio="xMidYMid meet"></svg>
                     </div>
                 </div>
@@ -366,15 +366,33 @@
                         <div class="gauge-value" id="kwpPumpCurrent">--</div>
                         <div class="gauge-unit">A</div>
                     </div>
+                    <div class="gauge">
+                        <div class="gauge-label">Vehicle Speed</div>
+                        <div class="gauge-value" id="kwpVehicleSpeed">--</div>
+                        <div class="gauge-unit">km/h</div>
+                    </div>
+                    <div class="gauge">
+                        <div class="gauge-label">Slip</div>
+                        <div class="gauge-value" id="kwpSlipRpm">--</div>
+                        <div class="gauge-unit">rpm</div>
+                    </div>
+                    <div class="gauge">
+                        <div class="gauge-label">Engine</div>
+                        <div class="gauge-value" id="kwpEngineRpm">--</div>
+                        <div class="gauge-unit">rpm</div>
+                    </div>
+                    <div class="gauge">
+                        <div class="gauge-label">Pedal</div>
+                        <div class="gauge-value" id="kwpPedal">--</div>
+                        <div class="gauge-unit">%</div>
+                    </div>
                 </div>
                 <p class="hint" id="kwpStatus">Connecting…</p>
                 <!-- V11.00.10: Gen2 SecurityAccess key refused - saved, no more tries until reset. -->
                 <div class="login-fault" id="kwpLoginFault" hidden>
                     <strong>Gen2 security login refused</strong>
                     <p id="kwpLoginFaultText"></p>
-                    <p class="hint">OpenHaldex has stopped trying, even after a reboot, because three wrong keys
-                        lock the module. Pump current, valve duty and valve current are not shown.
-                        Please send these numbers to Forbes Automotive.</p>
+                    <p class="hint">Stopped after three wrong keys (locks the module). Please send these numbers to Forbes Automotive.</p>
                     <button class="btn-secondary" id="kwpLoginRetryBtn" type="button">Allow one more try</button>
                 </div>
             </section>
@@ -416,6 +434,75 @@
                 <p class="hint" id="fordStatus">Connecting…</p>
             </section>
 
+            <!-- V12.00.0 Magna TorquSplit (gens 60 / 61): both clutch halves. Lock / torque from the status
+                 frames; position, temperatures, current and supply over UDS with Live Diagnostics on. -->
+            <section class="card" id="magnaDataCard" style="display:none;">
+                <h2>TorquSplit Data</h2>
+                <div class="gauge-grid">
+                    <div class="gauge">
+                        <div class="gauge-label">Left Lock</div>
+                        <div class="gauge-value" id="magnaLockL">--</div>
+                        <div class="gauge-unit">%</div>
+                    </div>
+                    <div class="gauge">
+                        <div class="gauge-label">Right Lock</div>
+                        <div class="gauge-value" id="magnaLockR">--</div>
+                        <div class="gauge-unit">%</div>
+                    </div>
+                    <div class="gauge">
+                        <div class="gauge-label">Left Torque (est.)</div>
+                        <div class="gauge-value" id="magnaNmL">--</div>
+                        <div class="gauge-unit">Nm</div>
+                    </div>
+                    <div class="gauge">
+                        <div class="gauge-label">Right Torque (est.)</div>
+                        <div class="gauge-value" id="magnaNmR">--</div>
+                        <div class="gauge-unit">Nm</div>
+                    </div>
+                    <div class="gauge">
+                        <div class="gauge-label">Left Position</div>
+                        <div class="gauge-value" id="magnaPosL">--</div>
+                        <div class="gauge-unit">raw</div>
+                    </div>
+                    <div class="gauge">
+                        <div class="gauge-label">Right Position</div>
+                        <div class="gauge-value" id="magnaPosR">--</div>
+                        <div class="gauge-unit">raw</div>
+                    </div>
+                    <div class="gauge">
+                        <div class="gauge-label">Left Actuator Temp</div>
+                        <div class="gauge-value" id="magnaActTempL">--</div>
+                        <div class="gauge-unit">&deg;C</div>
+                    </div>
+                    <div class="gauge">
+                        <div class="gauge-label">Right Actuator Temp</div>
+                        <div class="gauge-value" id="magnaActTempR">--</div>
+                        <div class="gauge-unit">&deg;C</div>
+                    </div>
+                    <div class="gauge">
+                        <div class="gauge-label">Left Clutch Temp</div>
+                        <div class="gauge-value" id="magnaClutchTempL">--</div>
+                        <div class="gauge-unit">&deg;C</div>
+                    </div>
+                    <div class="gauge">
+                        <div class="gauge-label">Right Clutch Temp</div>
+                        <div class="gauge-value" id="magnaClutchTempR">--</div>
+                        <div class="gauge-unit">&deg;C</div>
+                    </div>
+                    <div class="gauge">
+                        <div class="gauge-label">Motor Current (R)</div>
+                        <div class="gauge-value" id="magnaMotorA">--</div>
+                        <div class="gauge-unit">A</div>
+                    </div>
+                    <div class="gauge">
+                        <div class="gauge-label">Supply Volt.</div>
+                        <div class="gauge-value" id="magnaSupplyV">--</div>
+                        <div class="gauge-unit">V</div>
+                    </div>
+                </div>
+                <p class="hint" id="magnaDataStatus"></p>
+            </section>
+
             <section class="card">
                 <h2>Display Options</h2>
                 <p class="hint">Pick which readouts show as dials. Saved in this browser.</p>
@@ -443,7 +530,7 @@
                         <option value="100">Fastest - 10 times a second</option>
                     </select>
                 </div>
-                <p class="hint">How often the Live Data tiles, engagement gauge and lock graph update. The rest of the page stays at twice a second. Faster uses more of the controller's WiFi time, so step back down if the page gets sluggish.</p>
+                <p class="hint">Faster uses more WiFi time; step down if the page lags.</p>
             </section>
         </div>
 
@@ -466,9 +553,13 @@
                     <option value="52">Generation 5 (0CQ VAQ)</option>
                     <option value="51">Generation 5 (0AY)</option>
                     <option value="53">Generation 5 - Volvo (SPC 31380867)</option>
+                    <option value="60">Generation 6 - Magna TorquSplit (CAN)</option>
+                    <option value="61">Generation 6 - Magna TorquSplit (CAN FD)</option>
                 </select>
-                <p class="hint" id="genVolvoSaabHint" style="display:none;">Volvo and SAAB support is new: standalone only, with starting values to be confirmed from logs. CAN bus: <span id="canSpeedKbps">--</span> kbit/s. Changing to or from Volvo P2 (Pre-Facelift) switches the bus speed and restarts the controller.</p>
-                <p class="hint" id="genLandRoverHint" style="display:none;">Land Rover (Freelander 2 BH52 / Evoque BJ32) is untested: no car log yet, built from the Haldex unit's own firmware. One setting covers both cars. Lock is sent as the DSC's direct torque request; engagement shows the torque the unit commands (not measured).</p>
+                <p class="hint" id="genVolvoSaabHint" style="display:none;">New: standalone only. CAN <span id="canSpeedKbps">--</span> kbit/s. Switching to/from Volvo P2 restarts the controller.</p>
+                <p class="hint" id="genLandRoverHint" style="display:none;">Untested: no car log yet. Engagement is commanded torque, not measured.</p>
+                <p class="hint" id="genMagnaFdHint" style="display:none;">CAN FD needs the CAN FD board.</p>
+                <p class="hint allow-select" id="carVinLine" style="display:none;">Car VIN: --</p>
             </section>
 
             <!-- Volvo P1 (gen 31): what we send and what the AWD module answers. The five lock
@@ -476,11 +567,140 @@
                  Shown only for generation 31 (updateVolvoSaabHint in app.js). -->
             <section class="card" id="volvoP1Card" style="display:none;">
                 <h2>Volvo P1 Lock Inputs</h2>
-                <p class="hint">Stock passes the car's frames through untouched. Every other mode asks for a lock %,
-                    shown to the module as the car's own frames from a real full-lock (540) reading: engine torque and
-                    pedal rise with the lock %, engine at 4,500 rpm and the wheels at 39 km/h, so it answers with the
-                    ignition on, standing still, engine off.</p>
+                <p class="hint">Stock passes the car's frames through. Other modes send the lock % as the car's own frames.</p>
                 <p class="hint" id="volvoP1Live">Live: --</p>
+            </section>
+
+            <!-- Magna TorquSplit (gens 60 / 61, V12.00.0): both clutch halves, our request, and
+                 the unit-bus switch for units moved between classic and CAN FD cars. -->
+            <section class="card" id="magnaCard" style="display:none;">
+                <h2>Magna TorquSplit</h2>
+                <p class="hint" id="magnaLive">Left: -- &middot; Right: --</p>
+                <p class="hint" id="magnaIdLine">Unit: --</p>
+                <p class="hint allow-select" id="magnaVinLine">VIN: --</p>
+                <div class="brightness-row" style="margin-top:10px;">
+                    <span class="toggle-label">Lock Request</span>
+                    <select id="magnaTorqueMode" class="input-select">
+                        <option value="0">At least the lock %</option>
+                        <option value="1">Exactly the lock %</option>
+                    </select>
+                </div>
+                <p class="hint">"At least" lets the unit add more on its own.</p>
+                <h3>Add Lock</h3>
+                <p class="hint">Extra lock on top of the mode (not in Stock). Capped at 100 %.</p>
+                <div class="toggle-label" style="margin-top:8px;">Fixed Add</div>
+                <div class="slider-container">
+                    <input type="range" id="magnaAddPct" min="0" max="50" step="1" value="0" class="slider">
+                    <div class="slider-value"><span id="magnaAddPctValue">0</span> %</div>
+                </div>
+                <div class="toggle-group">
+                    <label class="toggle">
+                        <input type="checkbox" id="magnaThrAddOn">
+                        <span class="toggle-slider"></span>
+                        <span class="toggle-label">Add With Throttle</span>
+                    </label>
+                </div>
+                <div id="magnaThrAddBox">
+                <div class="toggle-label" style="margin-top:8px;">Throttle Add</div>
+                <div class="slider-container">
+                    <input type="range" id="magnaThrAddPct" min="0" max="100" step="5" value="30" class="slider">
+                    <div class="slider-value"><span id="magnaThrAddPctValue">30</span> % at full throttle</div>
+                </div>
+                <div class="toggle-label" style="margin-top:8px;">Starts At</div>
+                <div class="slider-container">
+                    <input type="range" id="magnaThrAddStart" min="0" max="95" step="5" value="20" class="slider">
+                    <div class="slider-value"><span id="magnaThrAddStartValue">20</span> % throttle</div>
+                </div>
+                </div>
+                <div class="toggle-group">
+                    <label class="toggle">
+                        <input type="checkbox" id="magnaSteerAddOn">
+                        <span class="toggle-slider"></span>
+                        <span class="toggle-label">Add With Steering</span>
+                    </label>
+                </div>
+                <div id="magnaSteerAddBox">
+                <div class="toggle-label" style="margin-top:8px;">Steering Add</div>
+                <div class="slider-container">
+                    <input type="range" id="magnaSteerAddPct" min="0" max="100" step="5" value="20" class="slider">
+                    <div class="slider-value"><span id="magnaSteerAddPctValue">20</span> %</div>
+                </div>
+                <div class="toggle-label" style="margin-top:8px;">Starts At</div>
+                <div class="slider-container">
+                    <input type="range" id="magnaSteerAddStart" min="0" max="360" step="5" value="15" class="slider">
+                    <div class="slider-value"><span id="magnaSteerAddStartValue">15</span> &deg;</div>
+                </div>
+                <div class="toggle-label" style="margin-top:8px;">Full At</div>
+                <div class="slider-container">
+                    <input type="range" id="magnaSteerAddFull" min="10" max="540" step="10" value="180" class="slider">
+                    <div class="slider-value"><span id="magnaSteerAddFullValue">180</span> &deg;</div>
+                </div>
+                <div class="toggle-group">
+                    <label class="toggle">
+                        <input type="checkbox" id="magnaSteerAddOutside">
+                        <span class="toggle-slider"></span>
+                        <span class="toggle-label">Outside Wheel Only</span>
+                    </label>
+                </div>
+                    <p class="hint">Sends steering lock to the outside wheel. Check the direction on the car first.</p>
+                </div>
+                <p class="hint" id="magnaAddNow">Adding now: --</p>
+                <!-- V12.00.0 Side Test: drive each clutch on its own (demonstration). Live only; the page keeps it
+                     alive every second and the firmware drops it 2.5 s after the last one. -->
+                <h3>Side Test</h3>
+                <p class="hint">Drives each clutch on its own to show it working. Car stopped or on a lift. Stops when you leave the page.</p>
+                <div class="seg-row" style="display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 6px;">
+                    <button class="btn-secondary" type="button" data-magna-test="100,0">Left</button>
+                    <button class="btn-secondary" type="button" data-magna-test="0,100">Right</button>
+                    <button class="btn-secondary" type="button" data-magna-test="100,100">Both</button>
+                    <button class="btn-secondary" type="button" data-magna-test="0,0">Open</button>
+                </div>
+                <label class="toggle" style="margin:2px 0 4px;">
+                    <input type="checkbox" id="magnaTestLink">
+                    <span class="toggle-slider"></span>
+                    <span class="toggle-label">Move Both Together</span>
+                </label>
+                <div class="cal-row">
+                    <div class="cal-row-head">
+                        <span class="toggle-label">Left</span>
+                        <span class="cal-row-value"><span id="magnaTestLeftValue">0</span> %</span>
+                    </div>
+                    <input type="range" id="magnaTestLeft" min="0" max="100" step="5" value="0" class="slider cal-slider">
+                </div>
+                <div class="cal-row">
+                    <div class="cal-row-head">
+                        <span class="toggle-label">Right</span>
+                        <span class="cal-row-value"><span id="magnaTestRightValue">0</span> %</span>
+                    </div>
+                    <input type="range" id="magnaTestRight" min="0" max="100" step="5" value="0" class="slider cal-slider">
+                </div>
+                <div class="button-row" style="display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 8px;">
+                    <button class="btn-secondary" id="magnaTestBtn" type="button">Start Side Test</button>
+                </div>
+                <p class="hint" id="magnaTestStatus"></p>
+                <!-- requested (white marker / dashed) vs what the unit reports applied (fill / solid), per half -->
+                <div class="mt-bars">
+                    <div class="mt-row"><span class="mt-name">Left</span><div class="mt-bar"><div class="mt-fill" id="magnaTestActL"></div><div class="mt-req" id="magnaTestReqL"></div></div><span class="mt-num" id="magnaTestNumL">--</span></div>
+                    <div class="mt-row"><span class="mt-name">Right</span><div class="mt-bar"><div class="mt-fill mt-fill-r" id="magnaTestActR"></div><div class="mt-req" id="magnaTestReqR"></div></div><span class="mt-num" id="magnaTestNumR">--</span></div>
+                </div>
+                <div class="chart-wrap">
+                    <div class="chart-title">Last 30 s: requested (dashed) vs unit (solid). Left teal, right amber.</div>
+                    <svg class="strip-chart" id="magnaTestChart" viewBox="0 0 320 130" preserveAspectRatio="xMidYMid meet"></svg>
+                </div>
+                <h3>Calibration</h3>
+                <p class="hint">The unit's own clutch learn. Car stopped. In a car: engine off, then again with it running.</p>
+                <div class="button-row" style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;">
+                    <button class="btn-secondary" id="magnaCalibrateBtn" type="button">Calibrate</button>
+                </div>
+                <h3>Unit Bus</h3>
+                <p class="hint">For a unit moved between a CAN and a CAN FD car. Engine off.</p>
+                <div class="button-row" style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;">
+                    <button class="btn-secondary" id="magnaUnitReadBtn" type="button">Read Unit Bus</button>
+                    <button class="btn-secondary" id="magnaUnitClassicBtn" type="button">Set to CAN</button>
+                    <button class="btn-secondary" id="magnaUnitFdBtn" type="button">Set to CAN FD</button>
+                </div>
+                <p class="hint" id="magnaBusFdHint">Unit Bus needs the CAN FD board.</p>
+                <p class="hint allow-select" id="magnaUnitStatus">--</p>
             </section>
 
             <section class="card" id="learnSection">
@@ -534,7 +754,7 @@
 
             <section class="card" id="longLearnSection">
                 <h2>Long Learn</h2>
-                <p class="hint">Finds which frames the Haldex needs from us in this car. First every frame is ours (the bench) and must reach full lock; then each block is swapped to the car's own frame, and the car's IDs we don't know are let through. Whatever cuts the lock is kept ours / held back. Car stopped, engine running, about 8&ndash;12 min. Note brake, handbrake and gear in the notes: the report logs them. Cancel restores everything.</p>
+                <p class="hint">Finds which frames the Haldex needs from us. Car stopped, engine running, 8&ndash;12 min. Cancel restores everything.</p>
                 <div class="toggle-group">
                     <label class="toggle">
                         <input type="checkbox" id="longLearnTestAll">
@@ -727,12 +947,7 @@
                         <span class="toggle-label">Follow ABS</span>
                     </label>
                 </div>
-                <p class="hint">Follow Brake / Follow Handbrake let the Haldex see the brake pedal and the
-                    handbrake: from the car's CAN or a switch wired to the input pin. A wired switch is also
-                    pushed onto the car's frames in OEM mode (Gen1/2/4/5), and both go into the frames we send
-                    in Standalone. With Follow Handbrake on, pulling the handbrake also opens the clutch. The
-                    Invert options only flip the input wire. Follow ABS (on by default) opens the clutch while
-                    the ABS is braking - the Haldex's own safety; turning it off lets our lock overrule the ABS.</p>
+                <p class="hint">Brake / handbrake come from the car's CAN or a wired switch. Follow ABS opens the clutch while ABS brakes.</p>
             </section>
 
             <section class="card">
@@ -768,25 +983,27 @@
                         <span class="toggle-slider"></span>
                         <span class="toggle-label">Allow Gauges to Change Settings</span>
                     </label>
-                    <p class="hint">Sends live data to can2gauge gauges over WiFi. With control allowed, a gauge can change mode and generation and run Learn (car stopped).</p>
-                    <div class="brightness-row" style="margin-top:10px;">
+                    <p class="hint">Applies to can2gauge.</p>
+                    <!-- V12.00.0: one switch + a rate list shown while it's on (the setting is still canRelay 0..4) -->
+                    <label class="toggle">
+                        <input type="checkbox" id="canRelayOn">
+                        <span class="toggle-slider"></span>
                         <span class="toggle-label">Relay CAN Frames to Gauges</span>
-                        <select id="canRelay" class="input-select">
-                            <option value="0">Off</option>
-                            <option value="1">Every frame</option>
-                            <option value="2">Each ID up to 50 per second</option>
-                            <option value="3">Each ID up to 20 per second</option>
-                            <option value="4">Each ID up to 10 per second</option>
-                        </select>
-                    </div>
-                    <p class="hint">Sends every frame from the car's CAN to can2gauge gauges over WiFi, so a gauge with no CAN wire reads the car as if it were wired.</p>
+                    </label>
+                    <select id="canRelay" class="input-select" aria-label="Relay rate" style="display:none;">
+                        <option value="1">Every frame</option>
+                        <option value="2">50 / s per ID</option>
+                        <option value="3">20 / s per ID</option>
+                        <option value="4">10 / s per ID</option>
+                    </select>
+                    <p class="hint" id="canRelayHint" style="display:none;">For a can2gauge with no CAN wire.</p>
                     <p class="hint" id="canRelayStatus"></p>
                     <label class="toggle">
                         <input type="checkbox" id="dangerZoneEnabled">
                         <span class="toggle-slider"></span>
                         <span class="toggle-label">Danger Zone (full-duty 50:50)</span>
                     </label>
-                    <p class="hint">On a full lock request, over-reports engine torque so the pump runs to the relief valve. Maximum clamping force, but <strong>Returned %</strong> reads lower (80s). Higher pump load and current.</p>
+                    <p class="hint">Pumps to the relief valve on full lock. Returned % reads lower; more pump load.</p>
                     <label class="toggle">
                         <input type="checkbox" id="analyzerMode">
                         <span class="toggle-slider"></span>
@@ -820,7 +1037,7 @@
                         <span class="toggle-slider"></span>
                         <span class="toggle-label">Enable CAN Sleep</span>
                     </label>
-                    <p class="hint">Sleeps after 5 min with no WiFi clients and the bus below the wake threshold. Wakes when it rises above; the first frame may be missed.</p>
+                    <p class="hint">Sleeps after 5 min with no clients and a quiet bus.</p>
                     <label class="toggle">
                         <input type="checkbox" id="canSleepAggressive">
                         <span class="toggle-slider"></span>
@@ -914,7 +1131,7 @@
         <div class="page" id="expert-page">
             <section class="card">
                 <h2>Expert Editor</h2>
-                <p class="hint">Tap a cell to edit its lock %. Long-press a cell to make it <strong>PT</strong> (pass-through): in that area the car's own Haldex strategy is used, the same as Stock. Long-press it again to bring its number back. In Standalone there's no car strategy to pass through, so PT = 0 %.</p>
+                <p class="hint">Tap to edit. Long-press = <strong>PT</strong> (car's own strategy; 0 % in Standalone).</p>
 
                 <div class="map-container">
                     <div class="map-axis-label-y">Throttle %</div>
@@ -932,7 +1149,7 @@
 
             <section class="card">
                 <h2>Lock Map Surface</h2>
-                <p class="hint">3D view of the lock table. The red dot is the live operating point. Hold a point, then slide up or down to change it. Let go to set it, or slide off the chart to cancel. Grey points are PT. Changes are sent with Save Tune.</p>
+                <p class="hint">Red dot = live point. Hold and slide to change; slide off to cancel. Sent with Save Tune.</p>
                 <div class="tune-chart" id="tuneChart"></div>
                 <div class="chart-legend" id="tuneChartLegend"></div>
             </section>
@@ -949,9 +1166,9 @@
                 </div>
                 <table id="steeringScaleTable" class="steering-scale-table"></table>
                 <div class="steer-chart" id="steerChart"></div>
-                <p class="hint">Hold a point on the curve, then slide up or down to change its Lock %. Let go to set it, or slide off the chart to cancel. Angles are typed in the table.</p>
+                <p class="hint">Hold and slide to change Lock %; slide off to cancel.</p>
                 <h3>Throttle Override (rally)</h3>
-                <p class="hint">Stops the steering scale pulling lock out under hard acceleration or counter-steering. Below Start % the steering scale works as normal; between Start % and Full % its reduction fades out; at Full % and above the steering scale is ignored and full lock holds.</p>
+                <p class="hint">Above Start % the steering reduction fades out; at Full % it's ignored.</p>
                 <div class="toggle-group">
                     <label class="toggle">
                         <input type="checkbox" id="steeringThrottleOverrideEnabled">
@@ -973,7 +1190,7 @@
 
             <section class="card" id="vehicleGeometryCard">
                 <h2>Vehicle Geometry</h2>
-                <p class="hint">Used for per-wheel slip and Steering-Angle Lock Scale. Defaults for this generation: <span id="vehicleDefaultsCar">--</span>. Enter your own car's figures; until you do, they follow the generation.</p>
+                <p class="hint">Used for wheel slip and steering scale. Defaults: <span id="vehicleDefaultsCar">--</span>.</p>
                 <div class="form-group">
                     <label for="slipWheelbaseMm">Wheelbase (mm)</label>
                     <input type="number" id="slipWheelbaseMm" min="0" max="4000" step="1" class="input-number">
@@ -1038,8 +1255,7 @@
 
             <section class="card">
                 <h2>Fault Codes</h2>
-                <p class="hint">Reads and clears the Haldex module's own fault codes over its diagnostic
-                    protocol (<span id="dtcProtocol">--</span>). Gen1 is K-line only - use VCDS.</p>
+                <p class="hint">Over <span id="dtcProtocol">--</span>. Gen1 is K-line only - use VCDS.</p>
                 <div class="button-row" style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;">
                     <button class="btn-secondary" id="dtcReadBtn" type="button">Read Fault Codes</button>
                     <button class="btn-secondary" id="dtcClearBtn" type="button">Clear Fault Codes</button>
@@ -1149,14 +1365,8 @@
 
             <section class="card">
                 <h2>Frame Editing (Advanced)</h2>
-                <p class="hint">Ticked = ours: OpenHaldex sends its own whole frame for that ID and holds the car's back. Unticked = the car's frame goes through untouched. Same in normal and standalone mode. Saved immediately, current generation only.</p>
-                <p class="hint" id="frameEditP1Hint" style="display:none;">Volvo P1: a ticked frame is made up by the
-                    controller, an unticked one is the car's own frame passed through (Stock always passes them all).
-                    Normal mode ticks the lock inputs by default (torque, rpm, wheel / road speed, brake, handbrake,
-                    pulse counters); torque, rpm and the speeds can't be unticked there. In Standalone, untick them all and
-                    the module sees the real car; then tick them back one at a time on a drive to find the one it won't
-                    accept. Follow Brake / Follow Handbrake only reach the module through the controller's own frames
-                    (brake pressure + torque frame, handbrake frame).</p>
+                <p class="hint">Ticked = we send it. Unticked = the car's frame passes through.</p>
+                <p class="hint" id="frameEditP1Hint" style="display:none;">Volvo P1: torque, rpm and speeds stay ticked in Normal. In Standalone, untick all, then re-tick one at a time to find the one it rejects.</p>
                 <div id="frameEditList" class="frame-edit-list">
                     <p class="hint">Not available for this generation.</p>
                 </div>
@@ -1194,7 +1404,7 @@
 
             <section class="card">
                 <h2>Home WiFi (Bridge Mode)</h2>
-                <p class="hint">Optional. Also joins your home/garage WiFi so the unit is reachable from that network; the AP stays on. Blank = off. Retries every 5 min.</p>
+                <p class="hint">Optional. Also joins your home WiFi; the AP stays on. Blank = off.</p>
                 <p class="hint" id="wifiStaStatus">--</p>
                 <div class="wifi-password-row">
                     <input type="text" id="wifiStaSsidInput" placeholder="Home network name" class="input-wifi-password" maxlength="32" autocomplete="off" spellcheck="false" list="wifiStaSsidList">
@@ -1213,7 +1423,7 @@
 
             <section class="card">
                 <h2>Bluetooth (DashCAN App)</h2>
-                <p class="hint">Lets the DashCAN app show live data and change mode over Bluetooth. The first phone pairs without a code; others need the code below. Off when parked.</p>
+                <p class="hint">For the DashCAN app. First phone pairs without a code.</p>
                 <label class="toggle">
                     <input type="checkbox" id="bleEnabled">
                     <span class="toggle-slider"></span>
@@ -1228,7 +1438,7 @@
 
             <section class="card">
                 <h2>Backup &amp; Restore</h2>
-                <p class="hint">Exports tune, steering scale, settings, frame edits (every generation, both modes), the IDs Long Learn holds back and the learn table to a file. Older backup files still import. Do this before a firmware update. Passwords aren't exported; you'll re-enter them after import.</p>
+                <p class="hint">Do this before a firmware update. Passwords aren't exported.</p>
                 <p class="hint" id="backupStatus">--</p>
                 <div class="wifi-controls">
                     <button class="btn-secondary" id="backupExport">Export Config</button>
@@ -1278,6 +1488,7 @@
                 <div class="ota-info">
                     <div><span>Firmware</span><strong id="otaFwVersion">--</strong></div>
                     <div><span>Chip</span><strong id="otaChip">--</strong></div>
+                    <div><span>Board</span><strong id="otaBoard">--</strong></div>
                     <div><span>Partition</span><strong id="otaPartition">--</strong></div>
                 </div>
             </section>
@@ -1296,7 +1507,7 @@
                     <div><span>Latest</span><strong id="updLatest">--</strong></div>
                     <div><span>Status</span><strong id="updState">Not checked</strong></div>
                 </div>
-                <p class="hint">This phone needs internet while reaching the controller: join the controller to your router under <a href="#otaWifiStaCard" id="updGoBridge">Home WiFi</a>, put this phone on the same network and open the address shown. Keep this page open until it reboots.</p>
+                <p class="hint">Needs internet: join the controller to your router under <a href="#otaWifiStaCard" id="updGoBridge">Home WiFi</a>.</p>
                 <div class="input-group" id="updSourceGroup" hidden>
                     <label for="updSource">Release source</label>
                     <select id="updSource" class="input-select"></select>
@@ -1343,7 +1554,7 @@
                  so the router can be joined from here without leaving the tab. -->
             <section class="card" id="otaWifiStaCard">
                 <h2>Home WiFi (Bridge Mode)</h2>
-                <p class="hint">Join the controller to your router (the AP stays on). Once <em>Connected</em>, put this phone on the same network, open the address shown and press <strong>Check for updates</strong> again.</p>
+                <p class="hint">Once <em>Connected</em>, open the address shown on the same network.</p>
                 <p class="hint" id="otaWifiStaStatus">--</p>
                 <div class="wifi-password-row">
                     <input type="text" id="otaWifiStaSsidInput" placeholder="Home network name" class="input-wifi-password" maxlength="32" autocomplete="off" spellcheck="false" list="otaWifiStaSsidList">
@@ -1361,7 +1572,7 @@
             </section>
             <section class="card">
                 <h2>Update from Files</h2>
-                <p class="hint">No internet needed. Get <code>littlefs.bin</code> and <code>firmware.bin</code> from the newest folder in <a href="https://github.com/Forbes-Automotive/OpenHaldex-C6/tree/main/Releases" target="_blank" rel="noopener">Releases</a>. Upload <strong>Filesystem</strong> first, then <strong>Firmware</strong>.</p>
+                <p class="hint">From <a href="https://github.com/Forbes-Automotive/OpenHaldex-C6/tree/main/Releases" target="_blank" rel="noopener">Releases</a>: upload <strong>Filesystem</strong> first, then <strong>Firmware</strong>.</p>
                 <div class="ota-steps" id="otaSteps">
                     <div class="ota-step" data-step="filesystem"><span class="ota-step-num">1</span> Filesystem</div>
                     <div class="ota-step" data-step="firmware"><span class="ota-step-num">2</span> Firmware</div>
@@ -1388,7 +1599,7 @@
             </section>
         </div>
 
-        <script src="./app.js?v=20261122b" type="text/javascript"></script>
+        <script src="./app.js?v=20261218b" type="text/javascript"></script>
         <!-- The device now serves app.js/style.css with Cache-Control: no-cache
              (ETag revalidation), so this ?v= no longer needs bumping. It was
              changed once to escape the year-long cache older builds handed out. -->

@@ -12,7 +12,7 @@ firmware's own ID list, and flags anything nobody accounts for.
 Useful for "is an aftermarket box on the bus, and which side of the controller
 is it on?", for "what keeps the car's bus awake after locking?", and for any
 "what changed between A and B" CAN question. A PQ DBC such as opendbc's
-vw_pq.dbc names the stock IDs; the firmware's own OpenHaldexC6_canID.h is read
+vw_pq.dbc names the stock IDs; the firmware's own src/CAN/CANID.h is read
 automatically.
 
   python3 tools/can_capture.py --host 10.0.0.73 capture armed   --seconds 30
@@ -39,7 +39,7 @@ import urllib.request
 from collections import defaultdict
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CANID_H = os.path.join(REPO, "include", "OpenHaldexC6_canID.h")
+CANID_H = os.path.join(REPO, "src", "CAN", "CANID.h")
 BUS_NAME = {0: "car", 1: "haldex"}
 
 

@@ -51,6 +51,7 @@ It can operate using OEM CAN signals or it is able to run in Standalone mode - w
 - [Supported Platforms](#supported-platforms)
 - [Chassis Signals (Non-VW Cars)](#chassis-signals-non-vw-cars)
 - [Volvo & SAAB](#volvo--saab-early-support)
+- [Magna TorquSplit (Gen6)](#magna-torqusplit-gen6)
 - [Modes](#modes)
 - [Expert Mode](#expert-mode)
 - [Installation](#installation)
@@ -65,6 +66,7 @@ It can operate using OEM CAN signals or it is able to run in Standalone mode - w
 - [Live Diagnostics](#live-diagnostics)
 - [Fault Codes](#fault-codes)
 - [Frame Editing](#frame-editing-addingremoving-can-signals)
+- [Source Code](#source-code)
 - [PCB & Enclosure](#pcb--enclosure)
 - [Acknowledgements](#acknowledgements)
 - [Licensing](#licensing)
@@ -77,10 +79,10 @@ It can operate using OEM CAN signals or it is able to run in Standalone mode - w
 - Set up and tune everything from your phone over Wi‑Fi, or the DashCAN app over Bluetooth
 - Force a mode from the hazards, TC button, an external button or MQB drive mode select
 - Brake / handbrake outputs (or PWM for an oil cooler)
-- Live data, live Haldex diagnostics and fault code read / clear (UDS, KWP2000, Volvo D2)
+- Live data, live Haldex diagnostics and fault code read / clear (UDS, KWP2000, Ford KWP, Volvo D2)
 - Haldex warnings (fault, limp, over-temperature) shown on the dashboard
 - Selectable CAN frames per generation, SavvyCAN support, CAN relay to can2gauge gauges
-- VW / Audi / Seat / Skoda, Vauxhall / Opel, Ford, Volvo and SAAB (see [Supported Platforms](#supported-platforms))
+- VW / Audi / Seat / Skoda (including the Magna TorquSplit twin-clutch unit), Vauxhall / Opel, Ford, Land Rover, Volvo and SAAB (see [Supported Platforms](#supported-platforms))
 - OTA firmware updates over Wi‑Fi
 
 ![OpenHaldex-C6](/Images/BoardOverview.png)
@@ -101,7 +103,7 @@ OpenHaldex-C6 sits between your vehicle and the OEM Haldex controller. It can op
 
 This is the original source of Generation 2, 4 (including GM) and 5 logic - any forks or code copied from this project is NOT the work of Forbes Automotive and therefore we cannot support other work unless it is remains part of this project.
 
-**Supported generations:** Gen1, Gen2, Gen3 (Volvo), Gen4 and Gen5. Gen6 (Magna TorquSplit `08E907554`) is coming in V12.
+**Supported generations:** Gen1, Gen2, Gen3 (Volvo), Gen4, Gen5 and Gen6 (Magna TorquSplit, from V12).
 
 > [!NOTE]
 > The Volvo and SAAB generations are new in V10 and standalone only for now. See [Volvo & SAAB](#volvo--saab-early-support).
@@ -124,6 +126,8 @@ Two TWAI/CAN controllers are built into the PCB along with external IO control:
 
 These two high‑side drivers for brake/handbrake could be repurposed for other functions like oil coolers!
 
+There is also a **CAN FD** version of the board, with two MCP2518FD controllers in place of the ESP32's own CAN. The same firmware runs on both boards (from 11.00.19) and works out which one it is on at power-up. The CAN FD board is needed for the Magna TorquSplit on CAN FD cars (Generation 61).
+
 > This platform replaces the earlier Teensy (OpenHaldex T4) design to provide wireless support and on‑device configuration.
 
 ## Supported Platforms
@@ -137,7 +141,8 @@ These two high‑side drivers for brake/handbrake could be repurposed for other 
 - Generation 5 - MQB (0CQ)
 - Generation 5 - PQ (0AY)
 - Generation 5 - MQB (VAQ)
-- Generation 6 - Magna TorquSplit `08E907554` (coming in V12: classic CAN on either board, CAN FD cars such as the RS3 8Y / Golf 8 R need the CAN FD board)
+- Generation 6 - Magna TorquSplit `08E907554`, classic CAN (V12, not tested in a car yet)
+- Generation 6 - Magna TorquSplit `08E907554`, CAN FD - CAN FD board only (V12, not tested in a car yet)
 - Generation 2 - Volvo P2, pre-facelift (early support)
 - Generation 3 - Volvo P2, facelift (early support)
 - Generation 3 - Volvo P1, S40 / V50 AWD (early support)
@@ -184,7 +189,47 @@ Pick the car under **Settings → Haldex Generation**.
   <img src="/Images/ui-volvo-saab.png" alt="Settings — Haldex Generation set to Volvo P2 (Pre-Facelift), showing the 250 kbit/s CAN bus note" width="300">
 </p>
 
-Full details are in `documents/` (P3 bench notes: `VOLVO_GEN4_BENCH_2026-11-07.md`) and every frame is decoded in `include/OpenHaldexC6_canID.h`. **Want to help?** Log your car with [SavvyCAN](#can-sniffing-savvycan--gvret) and send it in.
+Full details are in `documents/` (P3 bench notes: `VOLVO_GEN4_BENCH_2026-11-07.md`) and every frame is decoded in `src/CAN/CANID.h`. **Want to help?** Log your car with [SavvyCAN](#can-sniffing-savvycan--gvret) and send it in.
+
+---
+
+## Magna TorquSplit (Gen6)
+
+> [!NOTE]
+> New in 12.00 (beta). The frames come from bench work on a real unit; not yet tested in a car.
+
+The Magna TorquSplit (`08E907554`) is the twin-clutch rear drive unit on MQB / MQB evo performance cars. It has a separate clutch for each rear wheel (left J1257, right J1258), and each half reports its own status. Pick it under **Settings → Haldex Generation**:
+
+| Generation | Cars | CAN bus | Board |
+|---|---|---|---|
+| Generation 6 - Magna TorquSplit (CAN) | Classic MQB, e.g. Tiguan R | 500 kbit/s classic CAN | Either board |
+| Generation 6 - Magna TorquSplit (CAN FD) | MQB evo, e.g. RS3 8Y, Golf 8 R | CAN FD 500 kbit/s / 2 Mbit/s | **CAN FD board only** |
+
+- **Lock request.** Every mode sends a torque window for each clutch. **At least the lock %** (the default) lets the unit add more lock on its own. **Exactly the lock %** pins both clutches to the lock %. 0 % opens both clutches. Stock is untouched passthrough in a car, and the neutral window in standalone.
+- **In a car** the car's own lock frame is edited in place (counter kept, checksum redone). A frame with a bad checksum is passed on untouched.
+- **Add Lock** adds extra lock on top of the mode (never in Stock), capped at 100 %:
+  - a fixed amount;
+  - more with throttle, from a start throttle up to full throttle;
+  - more with steering, from a start angle up to a full angle, on both halves or on the outside wheel only.
+- **Side Test** drives each clutch on its own (Left / Right / Both / Open, or a slider per side) to show it working, with the requested and reported lock per half. Car stopped or on a lift; it stops when you leave the page.
+- **Calibration** runs the unit's own clutch learn on both halves. Stop the car first. In a car, run it once with the engine off and again with it running; standalone does both by itself.
+- **Unit Bus** (CAN FD board) is for a unit moved between a classic CAN car and a CAN FD car. It reads which bus the unit is set to, switches it over, restarts both halves and then selects the matching generation. Engine off.
+
+<p align="center">
+  <img src="/Images/ui-magna-data.png" alt="Dashboard — Haldex Engagement graph with left and right lines against the target, and the TorquSplit Data card: lock, estimated torque, actuator position, actuator and clutch temperature per half, motor current and supply voltage" width="300">
+  &nbsp;&nbsp;
+  <img src="/Images/ui-magna-settings.png" alt="Settings — Magna TorquSplit card: lock request type, Add Lock (fixed, throttle, steering), Calibration and Unit Bus" width="300">
+</p>
+
+*Left: the dashboard draws both halves against the target, and the **TorquSplit Data** card replaces Haldex Data. Right: the **Magna TorquSplit** card under Settings.*
+
+The unit has no fault bits in its status frames, so the Haldex Warning card checks how each half behaves instead:
+- a half that stops sending its status;
+- a half that doesn't engage when asked for 5 % or more;
+- a half parked fully open with the engine running;
+- fault codes that stop the unit working.
+
+[Fault codes](#fault-codes) are read from both halves and shown as `L 3113` / `R 3313`, with what each one means. The live data is under [Live Diagnostics](#live-diagnostics).
 
 ---
 
@@ -448,7 +493,7 @@ If the Wi‑Fi interface becomes unresponsive:
 
 - Long‑press the `Mode` button to clear the WiFi password and restart the AP to an open state.
 
-> The Web UI is built on Forbes Automotive's shared dark theme (the same look used across the Can2Cluster, SpeedPulser, SpeedPulserPro, can2rpm, MQB Steering Wheel Controller and AirLift Controller firmware), so the interface and status conventions stay consistent across the whole product line. Current firmware version: **11.00.17** (beta, 2026-12-03), shown in the UI footer and at `/ota/info`. Coming in 11.00.18 (not released yet, not tested on a unit): Volvo P1 (S40 / V50) fault codes and oil temperature over Volvo D2, Volvo diagnostic replies accepted on two more IDs (for the pre-facelift P2 and the P1), and the P2 facelift standalone frames now include 0x01A2402A. New in 11.00.17: Gen2 (7H0 / 1K0) live diagnostics - the level-3 login key is now actually sent (two TP2.0 frames), so the pump / valve groups 0x32 / 0x33 can show; the login never worked since 11.00.10 (not yet car-tested). New in 11.00.16: the Volvo P1 (S40 / V50) modes work in normal mode - 50:50 / 60:40 / 75:25 send the lock inputs (torque, rpm, road speed) so the module responds with the ignition on, standing still, Stock stays untouched passthrough, Follow Brake defaults on for the P1, and its steering angle is decoded (Steering Health no longer always "Unhealthy"). New in 11.00.15: every generation's lock path re-traced from its binary and fixed - Learn works in any mode with ignition only, full lock reads 100 % on every unit, the 0CQ wheel speeds no longer heat its temperature model (the lock fade / ramp change), the Kuga lock % is proportional, Gen4 lock % is a share of the clutch's capacity, the Volvo P2 / SPC frames are filled in (bench-check the units never benched). New in 11.00.14: Gen1 back to full lock (its essential frame blocks can no longer be switched off, and full lock reads 100% again), the learn table is cleared when the generation changes, vehicle geometry defaults per generation, a fuller config backup (every generation's frame edits, held-back IDs, learn table), full-screen charts that turn sideways with pinch zoom, and a cleaner one-line banner. The full change history is in [`include/OpenHaldexC6_ver.h`](include/OpenHaldexC6_ver.h).
+> The Web UI is built on Forbes Automotive's shared dark theme (the same look used across the Can2Cluster, SpeedPulser, SpeedPulserPro, can2rpm, MQB Steering Wheel Controller and AirLift Controller firmware), so the interface and status conventions stay consistent across the whole product line. Current firmware version: **12.00.3** (beta, 2026-12-18), shown in the UI footer and at `/ota/info`. New in 12.00.3: a Magna is found at start-up (also after a swap, from the Haldex generations) and only gets its own VIN, never the car's; the car's VIN is shown under the generation, and is masked (not forwarded) to the unit in every mode but Controller Disabled, which asks first when Generation 6 is picked. New in 12.00.0 - 12.00.2 (not tested in a car yet): the Magna TorquSplit twin-clutch unit (08E907554) as generation 6 (see [Magna TorquSplit](#magna-torqusplit-gen6)); one firmware for both PCBs, with the CAN FD board detected at power-up, CAN FD frames in SavvyCAN / GVRET, and the USB analyzer switched on and off without the web page; and the source tidied into folders (see [Source Code](#source-code)). It also has a Magna Side Test (drive each clutch on its own, for a demonstration), normal text sizes on phones, and Relay CAN Frames to Gauges as a switch with a rate list. Also in 12.00.1 / 12.00.2, all with Live Diagnostics on: Gen1 (02D) oil temperature in the Haldex temperature tile; Gen2 (7H0 / 1K0) oil temperature, pump current and clutch oil pressure every cycle from the unit's own engineering frames (switched on after the login, until power-off); Gen4 vehicle speed, slip, engine rpm, pedal and the oil over-temperature flag from three more measuring groups. New in 11.00.18: Volvo P1 (S40 / V50) modes send the car's own frames from a real full-lock reading, with no settings left to set, and Volvo P1 fault codes and oil temperature over Volvo D2; SavvyCAN logging no longer switches the controller off; bench self-test (hold the mode button while powering up). New in 11.00.17: Gen2 (7H0 / 1K0) live diagnostics - the level-3 login key is now actually sent (two TP2.0 frames), so the pump / valve groups 0x32 / 0x33 can show; the login never worked since 11.00.10 (not yet car-tested). New in 11.00.16: the Volvo P1 (S40 / V50) modes work in normal mode - 50:50 / 60:40 / 75:25 send the lock inputs (torque, rpm, road speed) so the module responds with the ignition on, standing still, Stock stays untouched passthrough, Follow Brake defaults on for the P1, and its steering angle is decoded (Steering Health no longer always "Unhealthy"). New in 11.00.15: every generation's lock path re-traced from its binary and fixed - Learn works in any mode with ignition only, full lock reads 100 % on every unit, the 0CQ wheel speeds no longer heat its temperature model (the lock fade / ramp change), the Kuga lock % is proportional, Gen4 lock % is a share of the clutch's capacity, the Volvo P2 / SPC frames are filled in (bench-check the units never benched). New in 11.00.14: Gen1 back to full lock (its essential frame blocks can no longer be switched off, and full lock reads 100% again), the learn table is cleared when the generation changes, vehicle geometry defaults per generation, a fuller config backup (every generation's frame edits, held-back IDs, learn table), full-screen charts that turn sideways with pinch zoom, and a cleaner one-line banner. The full change history is in [`src/ESP/Version.h`](src/ESP/Version.h).
 
 ---
 
@@ -467,7 +512,7 @@ There are three layers of power saving. Each layer builds on the previous one an
 
 ### Layer 1 — Idle AP Shutdown *(on with CAN Sleep, which is on by default)*
 
-After **5 minutes** with no WiFi clients and the bus below the wake threshold, the controller shuts down the WiFi AP, Bluetooth and the LED. Turning **CAN Sleep** off keeps them up permanently.
+After **5 minutes** with no WiFi clients (a phone on the AP, a browser, or a gauge heard over ESP-NOW) and the bus below the wake threshold, the controller shuts down the WiFi AP, Bluetooth and the LED. Turning **CAN Sleep** off keeps them up permanently.
 
 When the frame rate rises above the threshold again (car unlocked or started), WiFi comes back on its own.
 
@@ -865,6 +910,9 @@ Enable **Analyzer Mode** in the setup menu to capture CAN frames.
 > [!WARNING]
 > Since 11.00.18 the controller keeps running while Analyzer Mode is on, and the frames it sends the Haldex are logged on bus 1 next to the Haldex's replies. For a stock capture, put it in Stock first. (Before 11.00.18, Analyzer Mode switched the controller off, so every log was stock whatever mode was picked.)
 
+> [!NOTE]
+> From 11.00.19 the analyzer can be switched without the Setup page: over WiFi with `POST /api/analyzer` (`{"serial":true}` / `{"wifi":true}`, or `?serial=1`, `?wifi=1`, `?off=1`; `GET` shows the state), and over USB by sending `ANALYZER 1` to the serial lab (GVRET command `F1 7E` gives the port back to the lab). Neither is saved: a reset returns to normal. On the CAN FD board, CAN FD frames are sent as GVRET opcode 20 (`F1 14`); SavvyCAN's own FD parser mangles frames longer than 8 bytes (SavvyCAN issue #1121), so use HaldexTool or the serial lab `FDMON` for an FD capture.
+
 ### SavvyCAN Connection
 
 1. Connect to the OpenHaldex Wi‑Fi AP
@@ -968,7 +1016,17 @@ Raw measuring‑block bytes are also exposed.
 
 Read from the AWD module on 0x761 / 0x769 in its normal session (OpenHaldex never changes the module's session, because that would stop its normal control): oil temperature, supply voltage, measured clutch pressure, pressure target, valve current and pump motor current. The pressure readings in bar are **provisional** until checked against a gauge on a working coupling. On the newer 9V4N firmware the two pressures show as raw values, and it has no valve‑current reading.
 
-### Volvo P2 / P3 — Volvo D2
+### Magna TorquSplit (Gen6) — UDS on both halves
+
+Lock % and estimated torque per half come from the status frames all the time. With Live Diagnostics on, OpenHaldex also reads each half over UDS (extended session, no login):
+
+- Actuator position and actuator temperature
+- Clutch temperature
+- Motor current (right half only) and supply voltage
+
+The estimated torque (Nm) uses a scale that hasn't been measured yet.
+
+### Volvo P2 / P3 / P1 — Volvo D2
 
 The Volvo AWD module's CAN reply carries the clutch pressure and its fault / limp state, but not its temperature. With Live Diagnostics on, OpenHaldex reads the **oil temperature** from the module over Volvo's own diagnostic protocol every 2 seconds and shows it on the Haldex temperature tile.
 
@@ -993,13 +1051,19 @@ The **Fault Codes** card on the **Diagnostics** page reads and clears the Haldex
 |---|---|---|
 | Generation 1 | K-line only - use VCDS | - |
 | Generation 2 (`7H0` / `1K0`), Generation 4 (`0BR`) | KWP2000 over VW TP2.0 | VAG 5-digit code + status |
-| Generation 5 (`0CQ`, `0AY`, VAQ) | UDS (ISO-TP) | SAE code + failure type, active / stored |
-| Volvo P2 (Gen2 / Gen3), Volvo P3 (Gen4) | Volvo D2 over CAN, module `0x1A` | `AWD-xxxx` |
-| GM, Ford, Volvo P1, SAAB, Volvo SPC | Not yet - diagnostic address still to find | - |
+| Generation 5 (`0CQ`, `0AY`, VAQ), Land Rover, Volvo SPC | UDS (ISO-TP) | SAE code + failure type, active / stored |
+| Generation 6 Magna TorquSplit | UDS on both halves (CAN FD on Generation 61) | `L 3113` / `R 3313` + meaning, active / stored |
+| Ford Kuga | Ford KWP2000 | SAE code + status |
+| Volvo P2 (Gen2 / Gen3), Volvo P1, Volvo P3 (Gen4) | Volvo D2 over CAN, module `0x1A` | `AWD-xxxx` |
+| GM, Ford Focus RS, SAAB | Not yet - diagnostic address still to find | - |
 
 - Live Diagnostics pauses itself while a read or clear runs, so the two never talk to the module at once. A connected scan tool (VCDS / ODIS) always has priority.
 - Bench-proven on the Volvo P3. The VAG generations use the same channels Live Diagnostics already uses, but haven't been read on a module yet - please report what yours shows.
 - From USB, the serial lab commands `FAULTS` and `FAULTSCLR` do the same.
+
+<p align="center">
+  <img src="/Images/ui-magna-faults.png" alt="Diagnostics — Fault Codes card on a Magna TorquSplit: two stored codes, L 3113 and R 3113, torque windows missing" width="300">
+</p>
 
 ---
 
@@ -1020,6 +1084,24 @@ This is useful for **understanding** which edited frame upsets a Haldex learn pr
 
 > [!NOTE]
 > Frame editing can apply to both 'Normal' and 'Standalone' modes and only to the currently selected generation.
+
+---
+
+## Source Code
+
+The firmware is a PlatformIO project (`platformio.ini`, ESP32-C6, Arduino). The source in `src/` is grouped by job:
+
+| Folder | What's in it |
+|---|---|
+| `src/CAN` | Both buses (`CAN`, `CANFD` for the CAN FD board), the chassis side (`Chassis`), the Haldex side (`Haldex`), every CAN ID (`CANID.h`) and every checksum / CRC / counter (`Checksum`) |
+| `src/CAN/Standalone` | The frames OpenHaldex builds itself, one file per make (`VAG_Gen1` ... `VAG_Magna`, `Ford`, `GM`, `LandRover`, `SAAB`, `Volvo`) and the scheduler that sends them |
+| `src/CAN/Diag` | Diagnostics, one file per protocol: `UDS`, `KWP_TP20` (VW Gen2 / Gen4), `Ford_KWP`, `Volvo_D2`, `Magna`, and `DTC` (the fault-code list) |
+| `src/Control` | The lock calculation (`Lock`) |
+| `src/ESP` | Settings storage (`EEP`, `Settings`), tasks, globals, shared definitions (`Defs.h`) and the version history (`Version.h`) |
+| `src/IO` | Buttons, LED, brake / handbrake outputs, board detection |
+| `src/UI` | Web server and API, Wi-Fi, Bluetooth, ESP-NOW, OTA, the SavvyCAN analyzer and the serial lab |
+
+Everything per generation is written in one order: Gen1, Gen2, Gen4, Gen5, Magna, then Ford, GM, Land Rover, SAAB and Volvo. `include/` only holds the ESP-NOW / CAN gauge protocol headers shared with can2gauge and adc2can. The web page is in `data/`.
 
 ---
 

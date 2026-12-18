@@ -45,6 +45,10 @@ html, body {
   -webkit-font-smoothing: antialiased;
   min-height: 100%;
 }
+/* V12.00.0: phone browsers (Android Chrome / Samsung) "boost" text they think is too small, which made
+   the whole page ~1.2x on a phone. Keep the sizes as written, and a 14 px base for loose text. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { font-size: 14px; }
 
 /* --- top bar / banner (no icon) ----------------------------------------- */
 .topbar {
@@ -214,7 +218,10 @@ main, .container {
   margin-bottom: 12px;
 }
 .value-inline, .value-name { color: var(--accent); }
-.hint, .ota-hint { color: var(--muted); font-size: 13px; line-height: 1.5; margin-bottom: 14px; }
+.hint, .ota-hint { color: var(--muted); font-size: 13px; line-height: 1.45; margin-bottom: 10px; }
+.hint:empty { display: none; } /* V12.00.0: a status line with nothing to say takes no room */
+/* V12.00.0: sub-headings inside a card (Magna "Add Lock", "Calibration" ...) - were the browser's 19 px bold */
+.card h3 { font-size: 13px; font-weight: 600; color: var(--text); letter-spacing: .3px; margin: 16px 0 4px; }
 .hint code {
   background: var(--panel-2);
   border: 1px solid var(--line);
@@ -356,7 +363,7 @@ main, .container {
 }
 .toggle input:checked + .toggle-slider { background: rgba(36, 209, 196, .25); border-color: var(--accent); }
 .toggle input:checked + .toggle-slider::after { transform: translateX(18px); background: var(--accent); }
-.toggle-label { color: var(--text); }
+.toggle-label { color: var(--text); font-size: 14px; } /* also when it labels a select / slider outside a switch */
 /* everything that isn't a switch itself (hints, selects, sub-rows) is
    indented so it reads as a nested child of the toggle above it */
 .toggle-group > *:not(.toggle) { margin-left: 50px; }
@@ -417,6 +424,9 @@ input[type="range"]::-moz-range-thumb, .slider::-moz-range-thumb, .slider-inline
   border: none;
 }
 .brightness-row { display: flex; align-items: center; gap: 12px; }
+/* V12.00.0: label + select on one row - the label keeps up to 45 % so it doesn't wrap into 3 lines */
+.brightness-row > .toggle-label { flex: 0 1 45%; min-width: 0; }
+.brightness-row > select { flex: 1 1 0; min-width: 0; }
 .brightness-controls {
   display: flex;
   align-items: center;
@@ -687,6 +697,15 @@ input[type="file"]::file-selector-button:hover { background: rgba(36, 209, 196, 
 .mode-btn.active { background: rgba(36, 209, 196, .18); color: var(--accent); border-color: var(--accent); }
 .engagement-display { margin-top: 8px; }
 .engagement-label { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; margin-bottom: 6px; }
+/* Magna Side Test: requested (marker) vs applied (fill) per half */
+.mt-bars { margin: 6px 0 2px; }
+.mt-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+.mt-name { width: 38px; flex: none; font-size: 13px; color: var(--muted); }
+.mt-bar { position: relative; flex: 1; height: 16px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.mt-fill { height: 100%; width: 0%; background: var(--accent); transition: width .3s; }
+.mt-fill-r { background: var(--accent-2); }
+.mt-req { position: absolute; top: 0; bottom: 0; left: 0; width: 3px; margin-left: -1px; background: var(--text); transition: left .2s; }
+.mt-num { flex: none; min-width: 92px; text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .engagement-bar { position: relative; height: 22px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
 .engagement-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), #1fa89e); transition: width .3s; }
 /* steering-angle reduction band: from the scaled cap up to the requested lock */
@@ -768,8 +787,8 @@ input[type="file"]::file-selector-button:hover { background: rgba(36, 209, 196, 
 .card.collapsed > *:not(h2) { display: none !important; }
 
 /* --- basic-page sliders ------------------------------------------------- */
-.slider-container { padding: 8px 0; }
-.slider-value { text-align: center; font-size: 1.1rem; color: var(--primary); font-weight: 600; }
+.slider-container { padding: 6px 0; }
+.slider-value { text-align: center; font-size: 14px; color: var(--primary); font-weight: 600; margin-top: 2px; }
 
 /* --- Expert map editor -------------------------------------------------- */
 .map-container {
@@ -1047,6 +1066,7 @@ body.chart-open { overflow: hidden; }
 .chart-key { font-weight: 700; }
 .chart-key.actual { color: var(--accent); }
 .chart-key.target { color: var(--accent-2); }
+.chart-key.right { color: var(--ok); } /* V12.00.0 Magna: right half (left half uses .actual) */
 .strip-chart { width: 100%; height: auto; display: block; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; }
 
 /* Read-only 3D lock-map surface. */

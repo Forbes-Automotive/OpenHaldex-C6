@@ -21,7 +21,7 @@ network when bridge mode is on - then use --host openhaldex.local or its IP):
 Do an export BEFORE re-flashing: a full USB flash / filesystem erase wipes the saved
 settings, and this is how you get them back.
 
-Endpoints used (src/OpenHaldexC6_API.cpp): GET/POST /api/settings, POST /api/tune, GET/POST /api/backup (V11.00.14),
+Endpoints used (src/UI/API.cpp): GET/POST /api/settings, POST /api/tune, GET/POST /api/backup (V11.00.14),
 GET/POST /api/wifi/ssid, /api/wifi and /api/wifi/sta, plus GET /ota/health.
 """
 import argparse
