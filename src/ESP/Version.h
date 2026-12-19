@@ -2,7 +2,7 @@
 #include "ESP/Defs.h"
 
 // Current firmware version
-#define FW_VERSION "12.00.3" // also bump data/version.json ("fs")
+#define FW_VERSION "12.00.4" // also bump data/version.json ("fs")
 
 // Hardware (PCB) version shown in System Info. One board so far; when a second
 // one exists, readBoardRev() (OpenHaldexC6_defs.h, not written yet) picks it.
@@ -1311,6 +1311,21 @@ V12.00.3 - (2026-12-18, BETA, not tested in a car yet) Magna identification + ca
           CAN/MagnaStub.cpp stands in, generations 60 / 61 are refused and the web page hides them
           (/api/settings magnaBuilt).
         - Web cache key 20261218a.
+
+V12.00.4 - (2026-12-19, BETA, not tested in a car yet) Volvo DEM status bits decoded from the units' own code.
+        Basis: RE ch21 - the 2005 DEM (30759349 AA), the unit-5 DEM (30783131) and the S60R DEM run in an
+        emulator with their real EEPROMs against every recording of Adam's / Simon's V50 (b4, b5 and b6 bits 2-7
+        match 100 % of the frames).
+        - Volvo P1 (0x1960000A byte 5): bits 0-1 = clutch-authority status (2 = none / engine off), bits 2-3 = the
+          unit's own sensor monitors (3 = clear), bits 4-5 = fault memory (bit 0 = a code is stored: 0x3C).
+          Health bits now shown: coupling open (status 2), monitor-14 fault (status 3), sensor monitor not clear,
+          fault stored. The pressure value is measured pressure above the ~4 bar prefill (540 = sensor ceiling).
+        - Volvo P2 facelift (0x1020000A byte 7): bit 0 = fault stored now shown; bits 2-3 described as the unit's own
+          monitors (S60R: oil-temperature sensor range / monitor 5), not a missing CAN frame.
+        - Volvo P2 pre-facelift (gen 21, 0x0120000A): decoded from the unit-5 binary for the first time - byte 6 =
+          measured clutch pressure 0..135 (was read 0..255), byte 7 = status bits as the facelift units; health bits
+          supported. CANID.h gen-21 comments now carry the unit's own message table (engine torque in 0x0042401E
+          b2[1:0]:b3, engine speed in 0x0062401E b6[4:0]:b7, wheels / qualifiers in 0x00C24000, NM heartbeat 0x0107).
 */
 
 

@@ -752,20 +752,48 @@ static void hdxDecodeSaab93(const twai_message_t &m)
   }
 }
 
-// Volvo / SAAB (V10.00.0). What the status number means is not known yet,
-// so it is shown as 0-255 -> 0-100 % until logs give the real scaling.
+// Volvo P2 pre-facelift (gen 21). V12.00.4: decoded from the unit-5 DEM (30783131 / diag 30759348, flash + EEPROM
+// dump) - its own config sector is the gen-21 message table (250 k, RX 0x00224024 ... 0x0242C07C, TX 0x0120000A),
+// and its status builder is the same as the facelift units' (RE ch21, emulated):
+//   byte 6      measured clutch pressure above the ~4 bar prefill offset, C01E >> 6: 0 .. 135 (sensor ceiling)
+//   byte 7 b6-7 clutch-authority status: 0 authority on, 1 mode-selector condition, 2 none (engine not running /
+//               no prefill pressure), 3 learned pressure-per-current characteristic out of range
+//   byte 7 b4-5 always 0          byte 7 b2-3  3 = the unit's own sensor monitors clear (pressure sensor, ADC ref.)
+//   byte 7 b0-1 bit 1 = all 13 checks complete this power cycle, bit 0 = fault memory not empty
 static void hdxDecodeVolvoP2Gen2(const twai_message_t &m)
 {
   if (m.identifier == VOLVO_P2G2_HALDEX_ID)
   {
-    // gen 21: [KM -][REA none] - no dump has this unit or its IDs (audit_volvo_c166 #86); no log has it awake
-    receivedHaldexEngagementRaw = m.data[6]; // status byte [KM -][REA none: assumed by analogy with gen 3's b6]
-    receivedHaldexEngagement = map(receivedHaldexEngagementRaw, 0, VOLVO_P2G2_FEEDBACK_FULL, 0, 100); // 0-255 scale [no OEM code]
-    receivedHaldexState = m.data[0]; // byte 0 kept raw for the logs (not decoded) [KM -][REA none]
+    receivedHaldexEngagementRaw = m.data[6]; // measured clutch pressure, 0..135 [REA unit 5 sig37: C01E >> 6]
+    int engagementPercent = (int)receivedHaldexEngagementRaw * 100 / VOLVO_P2G2_FEEDBACK_FULL;
+    if (engagementPercent > 100)
+    {
+      engagementPercent = 100;
+    }
+    receivedHaldexEngagement = (uint8_t)engagementPercent;
+    receivedHaldexState = m.data[7]; // byte 7 = status bits [REA unit 5 sig38-40]
     hdxFbCapture(m);
-    clearHaldexHealth(); // no OEM code held for the pre-facelift unit: no health bits known
-    haldexHealthSupported = false;
+    clearHaldexHealth();
+    haldexHealthSupported = true;
     receivedLongLockState = 0;
+
+    const uint8_t authorityStatus = (m.data[7] >> 6) & 0x03;
+    if (authorityStatus == 2)
+    {
+      receivedCouplingOpen = true; // no clutch authority: engine not running / no prefill pressure
+    }
+    else if (authorityStatus == 3)
+    {
+      receivedReportClutch1 = true; // learned characteristic out of range (monitor 14)
+    }
+    if (((m.data[7] >> 2) & 0x03) != 3)
+    {
+      receivedReportClutch2 = true; // the unit's own sensor monitor is not clear
+    }
+    if (m.data[7] & 0x01)
+    {
+      receivedFaultStored = true; // the unit's fault memory is not empty
+    }
   }
 }
 
@@ -783,9 +811,13 @@ static void hdxDecodeVolvoP2Gen3(const twai_message_t &m)
   //                  2 = NOT READY - mainly ENGINE NOT RUNNING (ready ramp needs > ~401 rpm, drops
   //                  < ~200; also a stored input fault with clutch value 0) - normal with rpm 0,
   //                  3 = monitor 0xE reports a fault
-  //   byte 7 b2-3    [REA s2A #57]: 3 = monitors 5 and 2 clear, else 0 - an input the
-  //                  unit watches is missing / flagged (comms)
-  //   byte 7 b0-1    [REA s2B #58]: S60R 2 if CF8C == 0 else 3; the 2005 DEM.bin differs - not decoded
+  //   byte 7 b2-3    [REA s2A #57]: 3 = monitors 5 and 2 clear, else 0. V12.00.4 (RE ch21): these are the unit's
+  //                  OWN electrical monitors, not CAN inputs - S60R: monitor 2 = oil-temperature sensor range
+  //                  (ADC <= 3 or >= 0x3FC), monitor 5 = 0xD132 window; 2005 DEM / unit 5: pressure-sensor range
+  //                  and ADC reference channels
+  //   byte 7 b0-1    [REA s2B #58]: S60R 2 if CF8C == 0 else 3 (CF8C = codes in the fault memory, loaded from
+  //                  EEPROM 0x80); 2005 DEM / unit 5: bit 1 = all 13 checks complete this power cycle, bit 0 =
+  //                  fault memory not empty. Bit 0 = fault stored in both (RE ch21, emulated with real EEPROMs)
   if (m.identifier == VOLVO_P2G3_HALDEX_ID)
   {
     receivedHaldexEngagementRaw = m.data[6]; // byte 6 = measured clutch value [KM -][REA s29: 0..135]
@@ -818,10 +850,13 @@ static void hdxDecodeVolvoP2Gen3(const twai_message_t &m)
     uint8_t inputMonitorValue = (m.data[7] >> 2) & 0x03; // byte 7 bits 2-3 [KM -][REA s2A #57]
     if (inputMonitorValue != 3)
     {
-      // An input the unit watches is missing or flagged - shown as a
-      // "signal plausibility fault". In standalone this points straight at
-      // a frame we aren't sending (yet).
+      // One of the unit's own sensor monitors is not clear (S60R: oil-temperature sensor range / monitor 5;
+      // RE ch21) - shown as a "signal plausibility fault". It is NOT a missing CAN frame.
       receivedReportClutch2 = true;
+    }
+    if (m.data[7] & 0x01)
+    {
+      receivedFaultStored = true; // byte 7 bit 0: the unit's fault memory is not empty [REA s2B, RE ch21]
     }
     // V11 TODO (bench): confirm byte 6 full scale (VOLVO_P2G3_FEEDBACK_FULL)
     // at 100 % lock, and which situations set byte 7 bits 6-7 = 1 / 2 / 3.
@@ -831,12 +866,22 @@ static void hdxDecodeVolvoP2Gen3(const twai_message_t &m)
 static void hdxDecodeVolvoP1(const twai_message_t &m)
 {
   // Volvo P1 AWD module (V11.00.1), 0x1960000A every 20 ms - its only frame.
-  // From Adam's V50 T5 AWD logs (P1_V50_T5_AWD_DECODE.md). Every byte [KM -][REA none] - no P1 dump,
-  // no P1 KMatrix; all [LOG], incl. the 540 full scale:
-  //   bytes 0-3   always 00          byte 4   always 05
-  //   byte 5      status: 2E ignition on / engine off, 2C or 3C running
-  //   byte 6      bits 2-7 always 111000, bits 0-1 = top 2 bits of engagement
-  //   byte 7      bottom 8 bits of engagement (10-bit: 0 open .. 540 full lock)
+  // Bytes 0-4 / 6-7 from Adam's V50 T5 AWD logs (P1_V50_T5_AWD_DECODE.md); byte 5 decoded V12.00.4 from the DEM
+  // program family (vdem 30759349 AA / unit-5 30783131 / S60R, same diag number 30759348 as the car's unit), run in
+  // an emulator against every one of Simon's recordings (RE ch21: b4, b5 and b6 bits 2-7 match 100 % of 1,189 frames):
+  //   bytes 0-3   always 00          byte 4   always 05 (update bits)
+  //   byte 5      bits 0-1 = clutch-authority status (P2 b7 bits 6-7): 0 = authority / standby current on (engine
+  //                          running, prefill pressure present), 1 = mode-selector condition, 2 = no authority
+  //                          (engine not running or no prefill pressure: 0x2E with the engine off), 3 = learned
+  //                          pressure-per-current characteristic out of range (monitor 14)
+  //               bits 2-3 = 3 when the unit's own sensor monitors are clear (pressure sensor range, ADC reference;
+  //                          monitors 5 and 2), else 0
+  //               bits 4-5 = fault-memory field: bit 1 = checks complete this power cycle, bit 0 = fault memory NOT
+  //                          empty (0x3C = a stored code, 0x2C = none)
+  //               bits 6-7 = always 0
+  //   byte 6      bits 2-7 always 111000 (update bits), bits 0-1 = top 2 bits of the pressure count
+  //   byte 7      bottom 8 bits of the pressure count (10-bit). It is MEASURED clutch pressure above the unit's
+  //               ~4 bar prefill offset (0 = below it, incl. at idle); 540 = the sensor's ceiling (8643 >> 4)
   if (m.identifier == VOLVO_P1_HALDEX_ID && m.extd &&
       m.data_length_code >= 8)
   {
@@ -856,9 +901,29 @@ static void hdxDecodeVolvoP1(const twai_message_t &m)
     receivedHaldexEngagementRaw = (uint8_t)(engagementCount >> 2);
     receivedHaldexState = m.data[5]; // byte 5 = status (2C / 3C / 2E)
     hdxFbCapture(m);
-    clearHaldexHealth(); // no fault bits found in the logs yet
-    haldexHealthSupported = false;
+    clearHaldexHealth();
+    haldexHealthSupported = true;
     receivedLongLockState = 0;
+
+    const uint8_t authorityStatus = m.data[5] & 0x03;      // byte 5 bits 0-1
+    const uint8_t sensorMonitors = (m.data[5] >> 2) & 0x03; // byte 5 bits 2-3
+    const uint8_t faultMemory = (m.data[5] >> 4) & 0x03;    // byte 5 bits 4-5
+    if (authorityStatus == 2)
+    {
+      receivedCouplingOpen = true; // no clutch authority: engine not running / no prefill pressure (normal with rpm 0)
+    }
+    else if (authorityStatus == 3)
+    {
+      receivedReportClutch1 = true; // learned pressure-per-current characteristic out of range (monitor 14)
+    }
+    if (sensorMonitors != 3)
+    {
+      receivedReportClutch2 = true; // the unit's pressure sensor / ADC reference monitor is not clear
+    }
+    if (faultMemory & 0x01)
+    {
+      receivedFaultStored = true; // the unit's fault memory is not empty (0x3C)
+    }
   }
 }
 

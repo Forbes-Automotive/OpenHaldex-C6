@@ -492,7 +492,7 @@ extern volatile uint8_t gen2UnitType; // 0 = not known yet, 1 = 7H0 (its 0x2C0 i
 #define SAAB_93_FEEDBACK_FULL 255  // 11-bit status >> 3 read 0-255 = 0-100 % [no OEM code]
 
 // ----- Volvo P2 pre-facelift (21) - feedback only (request is via the faked inputs)
-#define VOLVO_P2G2_FEEDBACK_FULL 255 // status byte 6 read 0-255 = 0-100 % until a log gives the real scale [no OEM code]
+#define VOLVO_P2G2_FEEDBACK_FULL 135 // byte 6 = measured clutch pressure C01E >> 6, ceiling 135 (8643 >> 6) [REA unit-5 DEM 30783131, RE ch21: emulated sensor sweep]
 
 // ----- Volvo P2 facelift (3)
 #define VOLVO_P2G3_FEEDBACK_FULL 135 // byte 6 value read as 100 % engagement (V11.00.13, was 150) [KM -][REA audit_volvo_c166 #53/#74: byte 6 tops out at 135 = 0x87 (fixed zero 0x30D, 0 below ~0.9 V)]. 2026-11-27: our 100 % now asks for D45E 8811 >= the sensor's 8643 (torque raw 1023, lockfix_volvo_p2_lever §8), so full lock should read 135 = 100 % (MODELLED - if the bench tops out lower, use that value)

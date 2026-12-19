@@ -769,7 +769,7 @@ static void statusOutgoing(AsyncWebServerRequest *request)
         if (haldexOk)
         {
             p1["engagementCount"] = volvoP1EngagementCount; // 0-1023, 540 = full
-            p1["status"] = receivedHaldexState;             // 0x1960000A byte 5: 0x2E engine off, 0x2C / 0x3C running (bit 1 = engine off)
+            p1["status"] = receivedHaldexState;             // 0x1960000A byte 5: bits 0-1 authority (2 = engine off / none), bits 2-3 = 3 monitors ok, bits 4-5 fault memory (3 = code stored) - RE ch21
         }
         else
         {

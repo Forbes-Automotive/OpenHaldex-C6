@@ -440,19 +440,29 @@
 // Volvo uses 29-bit (extended) IDs on P2; send them with frame.extd = 1.
 
 // Volvo P2 Gen2 (pre-facelift) - 250 kbit/s, 29-bit. Haldex replies on 0x0120000A.
-// V11.00.13 comment pass: NO binary backing for anything in gen 21 - none of these IDs is in the S60R,
-// DEM.bin or XC166 dumps (audit_volvo_c166 #86) and no KMatrix covers the MY2003 250k set (the Volvo DBCs
-// held are 11-bit P3 / V40 sets). Every tag here is [KM -][REA none]; meanings are from logs only
-// ([LOG] = documents/VOLVO_GEN2_VS_GEN4_LOGS_2026-11-11.md, 2003 V70 D5 FWD + 2003 XC70 CEM list).
+// V11.00.13 comment pass: no binary backing then. V12.00.4: the unit-5 DEM dump (30783131 / diag 30759348, flash +
+// EEPROM, RE ch21) IS a gen-21 unit; its config sector is this set's message table. [REA u5 sNN] = unit-5 signal NN,
+// read from that config (signal records ROM 0x17BF8, layouts in the config) and run in an emulator:
+//   0x00224024 b6 bit 2 (s00, with brake -> mode 3), b1 bit 1 (s05, mode 4 = clutch open)
+//   0x0042401E b2[1:0]:b3 = ENGINE TORQUE 10-bit (s09, torque = 4 x raw - 2048), b0[1:0]:b1 = 2nd torque (s06),
+//              b4[1:0]:b5 = accelerator pedal 10-bit (s01), b6 bit 6 = brake switch (s03), b4 bits 2-5 (s10)
+//   0x0062401E b6[4:0]:b7 = ENGINE SPEED 13-bit 1 rpm (s07, ready gate ~401 rpm on / ~200 off), b4 bits 3-4 (s04),
+//              b2 bits 3-4 (s08)
+//   0x00C24000 four 14-bit wheel speeds b0-1 / b2-3 / b4-5 / b6-7 (s29/s28/s25/s24), qualifiers b4/b6 bits 6-7 = 3
+//   0x0242C07C NM pages (s11); heartbeat word 0x0107 (config 0x629E:0x629F) and its complement FE F8 must both
+//              arrive within ~4.5 s or the unit stops sending (same rule as gen 3 / P1, RE ch20 §20.7)
+//   0x00A24026 b1 bit 6 (s02, blocks the brake vote), 0x01E2402C (s12/s13/s16/s17), 0x0162402A (s18-s20),
+//   0x0080402A b0 (s22), 0x01C24006 (s15/s30-s32), 0x02620028 b1 (s23): monitored / flags
+// Meanings below marked [LOG] are from documents/VOLVO_GEN2_VS_GEN4_LOGS_2026-11-11.md (2003 V70 D5 / XC70 CEM).
 #define VOLVO_P2G2_224024_ID  0x00224024 // 10 ms, static [KM -][REA none]
-#define VOLVO_P2G2_LOCK_ID    0x0042401E // 10 ms, byte 2 = 0x20 (0x21 at full lock), byte 3 = "lock request" [KM -][REA none]; [LOG]: b2[4:0]:b3 = ENGINE RPM 1 rpm/bit (970 at idle), so we really send 0-244 rpm (500 at >= 95 %)
-#define VOLVO_P2G2_ACTIVE_ID  0x0062401E // 10 ms, bytes 6-7 = 60 00 idle / 67 D0 lock active [KM -][REA none]; [LOG]: layout does NOT match gen 3's 0x0062401E
+#define VOLVO_P2G2_LOCK_ID    0x0042401E // 10 ms [REA u5 s09]: b2[1:0]:b3 = ENGINE TORQUE 10-bit (4 x raw - 2048) per the unit's own table - engine speed is 0x0062401E b6[4:0]:b7 (s07); b4[1:0]:b5 pedal (s01), b6 bit 6 brake (s03)
+#define VOLVO_P2G2_ACTIVE_ID  0x0062401E // 10 ms [REA u5 s07]: b6[4:0]:b7 = ENGINE SPEED 13-bit, 1 rpm (60 00 = 0 rpm, 67 D0 = 2000 rpm: the ready gate)
 #define VOLVO_P2G2_C24000_ID  0x00C24000 // 10 ms, static [KM -][REA none]; [LOG]: four 14-bit wheel speeds + 2-bit qualifiers (same layout as 0x10004002)
 #define VOLVO_P2G2_1E2402C_ID 0x01E2402C // 20 ms, static [KM -][REA none]; [LOG]: immobiliser response CEM -> ECM
 #define VOLVO_P2G2_NETWORK_ID 0x0242C07C // 100 ms, network heartbeat (bytes 6-7 FE F8 <-> 01 07) [KM -][REA none]; [LOG]: CEM pages like 0x10A2407C (incl. 0x14)
 #define VOLVO_P2G2_3200002_ID 0x03200002 // 100 ms, static [KM -][REA none]
 #define VOLVO_P2G2_3400002_ID 0x03400002 // 100 ms, static [KM -][REA none]
-#define VOLVO_P2G2_HALDEX_ID  0x0120000A // from the Haldex: byte 6 = status (scaling unknown) [KM -][REA none; ID from the 2003 XC70 CEM receive list]
+#define VOLVO_P2G2_HALDEX_ID  0x0120000A // from the Haldex [REA u5 s37-s40]: b6 = measured clutch pressure (C01E >> 6, 0..135), b7 = status (b6-7 authority, b2-3 own monitors, b0-1 checks / fault memory)
 
 // Chassis decode, Volvo P2 pre-facelift, 2002 model-year IDs (generation 21, 29-bit):
 // [KM -][REA none] for all four: 2002 S60 logs only (no KMatrix, no dump). Note the 2002 set differs from
@@ -524,7 +534,7 @@
 #define VOLVO_P1_1AE0092C_ID      0x1AE0092C // 420 ms: b0 bits 6-7 = 2-bit counter
 #define VOLVO_P1_1BA0493C_ID      0x1BA0493C // 250 ms: 20 pages (b0 = 1-20), each with its own steady data
 #define VOLVO_P1_NETWORK_ID       0x1BE0493C // 250 ms: pages by b0 - 01 = heartbeat + clock, 02 = status, 05, 10-12 = VIN (not sent)
-#define VOLVO_P1_HALDEX_ID        0x1960000A // 20 ms, from the AWD module: b6 bits 0-1 + b7 = engagement (10-bit), b5 = status
+#define VOLVO_P1_HALDEX_ID        0x1960000A // 20 ms, from the AWD module: b6 bits 0-1 + b7 = measured pressure (10-bit, 540 = sensor ceiling), b5 = status: b0-1 authority (2 = none / engine off), b2-3 own monitors (3 = ok), b4-5 fault memory (bit 0 = code stored) [RE ch21]
 // Lock inputs (2026-12-08): the frames of a real 540 reading (Pull-from-standstill.csv
 // -47.11 s) - torque / pedal scale 0 -> logged with the lock %, rpm 4499 and the
 // wheels / road speed (38.7-39.1 km/h) stay at that state. VOLVO_P1_FULL_* in ESP/Defs.h.
