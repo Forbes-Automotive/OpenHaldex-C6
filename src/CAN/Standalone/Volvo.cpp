@@ -15,7 +15,9 @@
 //   0x01E2402C  b0-b7  immobiliser response CEM -> ECM [LOG], not for the Haldex
 //   0x03200002 / 0x03400002  b0-b7  capture replays, meaning unknown
 static const uint8_t VOLVO_P2G2_224024_DATA[8] = {0xE9, 0xC9, 0x00, 0x1F, 0x01, 0xFF, 0x08, 0x00};  // 0x00224024
-static const uint8_t VOLVO_P2G2_C24000_DATA[8] = {0x40, 0x00, 0x00, 0x00, 0xC1, 0x42, 0xC1, 0x42};  // 0x00C24000
+// V12.00.4: all four wheel words equal (0x0100) with qualifiers 3 [REA unit 5 s24/s25/s28/s29, s26/s27]. The old
+// front-0 / rear-0x142 pattern froze the unit's reference at 348 whatever the torque field (RE ch21 lever sweep).
+static const uint8_t VOLVO_P2G2_C24000_DATA[8] = {0xC1, 0x00, 0xC1, 0x00, 0xC1, 0x00, 0xC1, 0x00};  // 0x00C24000
 static const uint8_t VOLVO_P2G2_1E2402C_DATA[8] = {0xC4, 0xF9, 0x20, 0xC6, 0x44, 0xF6, 0xAE, 0x4D}; // 0x01E2402C
 static const uint8_t VOLVO_P2G2_3200002_DATA[8] = {0x04, 0xC3, 0x62, 0xAE, 0x01, 0xF4, 0x01, 0xF4}; // 0x03200002
 static const uint8_t VOLVO_P2G2_3400002_DATA[8] = {0x01, 0x00, 0x10, 0x01, 0x00, 0x00, 0x00, 0x00}; // 0x03400002
@@ -29,44 +31,43 @@ void VolvoP2Gen2_frames10()
 {
   uint8_t data[8];
 
-  // lock request: 0 = no lock, 0xF4 = the strongest value seen (100 %)
-  const uint8_t lockByte = getLockTargetAdjustedValue(0xF4, false);
-  const bool isLockActive = (lockByte > 0);
+  // V12.00.4 lever (RE ch21, unit-5 DEM 30783131 run in an emulator with its own config + EEPROM):
+  //   engine speed 0x0062401E b6[4:0]:b7 is the ready gate (authority ramps up above ~401 rpm, down below ~200);
+  //   engine torque 0x0042401E b2[1:0]:b3 (10-bit, torque = 4 x raw - 2048) sets the unit's reference with the
+  //   wheels equal: raw 1020 -> valve 750 mA ... raw 540 -> 1222 mA, any raw below 512 -> 1442 mA (its ceiling).
+  //   0 % = 0 rpm (no authority, valve 0); 1-99 % = 2000 rpm and raw 1020 -> 540; 100 % = raw 480.
+  //   Valve current rises monotonically with the target (emulated: 750, 937, 1068, 1164, 1196, 1212, 1221, 1442 mA
+  //   at 1/10/25/50/75/90/99/100 %); the lock it gives in the car follows the unit's hydraulics (learn table).
+  const uint8_t lockPercent = getLockTargetAdjustedValue(100, false); // 0..100
+  const bool isLockActive = (lockPercent > 0);
+  const uint16_t torqueRaw = !isLockActive ? 512 : (lockPercent >= 100 ? 480 : (uint16_t)(1020 - (480U * lockPercent) / 100U));
+  const uint16_t engineRpm = isLockActive ? 2000 : 0;
 
   sendVolvoSaabFrame(VOLVO_P2G2_224024_ID, true, VOLVO_P2G2_224024_DATA);
 
-  // 0x0042401E - engine rpm (2003 car log: b2[4:0]:b3 = rpm). Every byte: [KM -][REA none - no gen-21 dump]
-  // 2026-11-27 (lockfix_volvo_p2_lever §7, UNVERIFIABLE): this used to carry the lock % in the rpm field = 2-244 rpm at
-  // 1-94 %, under the ready gate of both relatives (S60R DEM ~401 on / ~200 off from its code, P3 ~300 measured) - so
-  // very likely no lock below 95 %. Now rpm is a gate like on gen 3 / 43: 0 at 0 %, a steady 2000 when lock is asked
-  // for. Which field is the gen-21 LEVER is not known without a unit on the bench (§10) - until then lock on gen 21
-  // is expected to be on / off.
+  // 0x0042401E [REA unit 5]: b0[7:6] 2-bit rolling counter (as the car), b2[1:0]:b3 = engine torque (s09),
+  // b4[1:0]:b5 = pedal (s01, not on the lock path), b6 bit 6 = brake switch (s03) = 0
   static uint8_t volvoP2G2Counter = 0;
-  data[0] = (uint8_t)((0xC4 & 0x3F) | (volvoP2G2Counter << 6)); // bits 7-6 = 2-bit rolling counter, as the 2003 car [LOG]; the S60R drops a repeated counter on 0x0042406C (#47) - family risk
+  data[0] = (uint8_t)((0xC4 & 0x3F) | (volvoP2G2Counter << 6));
   volvoP2G2Counter = (volvoP2G2Counter + 1) & 0x03;
-  data[1] = 0x00; // static [meaning unknown]
-  data[2] = isLockActive ? 0x27 : 0x20; // b2[4:0] = rpm bits 12-8 (bit 5 kept as the log's 0x20) [LOG]
-  data[3] = isLockActive ? 0xD0 : 0x00; // rpm bits 7-0: 0x07D0 = 2000 rpm while lock is asked for, 0 at 0 % [LOG]
-  data[4] = 0x45;     // static [meaning unknown]
-  data[5] = 0xF4;     // static [meaning unknown]
-  data[6] = 0xAE;     // static [meaning unknown]
-  data[7] = 0x4C;     // static [meaning unknown]
+  data[1] = 0x00;
+  data[2] = (uint8_t)(0x20 | ((torqueRaw >> 8) & 0x03)); // b2[1:0] = torque bits 9-8 (bit 5 kept as the log's 0x20)
+  data[3] = (uint8_t)(torqueRaw & 0xFF);                // torque bits 7-0
+  data[4] = 0x45;     // static (pedal bits 9-8 = 1, b4 bits 2-5 = s10)
+  data[5] = 0xF4;     // static (pedal bits 7-0)
+  data[6] = 0xAE;     // static (bit 6 = brake switch: 0)
+  data[7] = 0x4C;     // static
   sendVolvoSaabFrame(VOLVO_P2G2_LOCK_ID, true, data);
 
-  // 0x0062401E - "lock active" flags in bytes 6-7. Every byte: [KM -][REA none]; [LOG] layout does NOT match gen 3's
-  data[0] = 0xC0; // static [meaning unknown]
-  data[1] = 0x00; // static [meaning unknown]
-  data[2] = 0xD8; // static [meaning unknown]
-  data[3] = 0x00; // static [meaning unknown]
-  data[4] = 0x68; // static [meaning unknown]
-  data[5] = 0x11; // static [meaning unknown]
-  data[6] = 0x60; // 0x60 idle, 0x67 lock active [LOG: 67 D0 = a 13-bit 2000, like gen 3's old rpm trick - meaning here unknown]
-  data[7] = 0x00; // 0x00 idle, 0xD0 lock active [as byte 6]
-  if (isLockActive)
-  {
-    data[6] = 0x67;
-    data[7] = 0xD0;
-  }
+  // 0x0062401E [REA unit 5 s07]: b6[4:0]:b7 = engine speed, 13-bit, 1 rpm - the ready gate
+  data[0] = 0xC0; // static
+  data[1] = 0x00; // static
+  data[2] = 0xD8; // static (b2 bits 3-4 = s08)
+  data[3] = 0x00; // static
+  data[4] = 0x68; // static (b4 bits 3-4 = s04)
+  data[5] = 0x11; // static
+  data[6] = (uint8_t)(0x60 | ((engineRpm >> 8) & 0x1F)); // 60 00 = 0 rpm, 67 D0 = 2000 rpm
+  data[7] = (uint8_t)(engineRpm & 0xFF);
   sendVolvoSaabFrame(VOLVO_P2G2_ACTIVE_ID, true, data);
 
   sendVolvoSaabFrame(VOLVO_P2G2_C24000_ID, true, VOLVO_P2G2_C24000_DATA);

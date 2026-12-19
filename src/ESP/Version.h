@@ -1326,6 +1326,11 @@ V12.00.4 - (2026-12-19, BETA, not tested in a car yet) Volvo DEM status bits dec
           measured clutch pressure 0..135 (was read 0..255), byte 7 = status bits as the facelift units; health bits
           supported. CANID.h gen-21 comments now carry the unit's own message table (engine torque in 0x0042401E
           b2[1:0]:b3, engine speed in 0x0062401E b6[4:0]:b7, wheels / qualifiers in 0x00C24000, NM heartbeat 0x0107).
+        - Volvo P2 pre-facelift standalone: proportional lever. 0 % = engine speed 0 (no authority); 1-99 % = 2000 rpm
+          and engine torque raw 1020 -> 540; 100 % = raw 480. Wheels sent equal (0x0100) with qualifiers 3 - the old
+          front-0 / rear-0x142 pattern froze the unit's reference whatever the torque. Emulated on the unit-5 program
+          (own config + EEPROM): valve 0 / 750 / 937 / 1068 / 1164 / 1196 / 1212 / 1221 / 1442 mA at
+          0 / 1 / 10 / 25 / 50 / 75 / 90 / 99 / 100 %, no monitor faults. Lock in the car follows the hydraulics.
 */
 
 
