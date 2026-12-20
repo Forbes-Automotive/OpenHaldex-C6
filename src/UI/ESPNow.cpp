@@ -237,7 +237,7 @@ static void sendStatus()
   s.haldexState = receivedHaldexState;
   s.speed = chassisOk ? receivedVehicleSpeed : OHX_NONE16;
   s.rpm = chassisOk ? receivedVehicleRpm : OHX_NONE16;
-  s.boost = chassisOk ? receivedVehicleBoost : OHX_NONE16;
+  s.boost = (chassisOk && vehicleBoostKnown()) ? receivedVehicleBoost : OHX_NONE16;
   s.throttle = chassisOk ? (uint8_t)constrain((int)receivedPedalValue, 0, 100) : OHX_NONE8;
   s.disableThrottle = disableThrottle;
   s.disengageUnderSpeed = disengageUnderSpeed;

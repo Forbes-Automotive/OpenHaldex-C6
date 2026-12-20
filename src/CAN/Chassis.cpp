@@ -435,6 +435,7 @@ static void chsDecodeVag(const twai_message_t &m)
     const uint16_t moLadedruckRaw = (uint16_t)(((uint16_t)m.data[5] << 1) | (m.data[4] >> 7)) & 0x01FF;
     const int32_t boostMbar = (int32_t)(moLadedruckRaw * 10.0f + 0.5f) - 1000;
     receivedVehicleBoost = (boostMbar > 0) ? (uint16_t)boostMbar : 0;
+    lastBoostMs = millis();
     break;
   }
 
@@ -458,6 +459,7 @@ static void chsDecodeVag(const twai_message_t &m)
     const uint8_t pqLadedruckRaw = m.data[4];
     const int32_t boostMbar = (int32_t)(pqLadedruckRaw * 10.0f + 0.5f) - 1000;
     receivedVehicleBoost = (boostMbar > 0) ? (uint16_t)boostMbar : 0;
+    lastBoostMs = millis();
     break;
   }
 
@@ -966,7 +968,11 @@ static void chsDecodeVolvoP1(const twai_message_t &frame)
   }
   else if (frame.identifier == VOLVO_P1_ENGINE_TORQUE_ID)
   {
-    receivedPedalValue = frame.data[7] * 100.0f / 255.0f; // byte 7 = pedal, 0-255 (about 250 floored)
+    // pedal = 10 bits: byte 6 bits 1-0 (top) + byte 7, 0.1 % per count - same layout as the P3 AccPedal.
+    // Was byte 7 alone (0-255), which wrapped 0-100 % three-four times per stroke (car video 2026-12-20:
+    // one slow press read 0-98, 9-98, 20-89, 6-90 = 3 x 256 + 230 = ~998 counts at full pedal).
+    uint16_t pedalRaw = (uint16_t)(((frame.data[6] & 0x03) << 8) | frame.data[7]);
+    receivedPedalValue = pedalRaw * 0.1f;
     brakeFromCAN = bitRead(frame.data[4], 4);               // byte 4 bit 4 = brake pressed
   }
   else if (frame.identifier == VOLVO_P1_HANDBRAKE_ID)

@@ -98,6 +98,7 @@ uint16_t receivedVehicleRpm;
 bool receivedKl15 = false;
 uint32_t lastKl15Ms = 0;
 uint16_t receivedVehicleBoost;
+uint32_t lastBoostMs = 0; // last MQB Motor_04 / PQ Motor_7 boost frame; 0 = never
 float receivedCoolantTemp = 0.0f; // engine coolant temperature (degC), PQ Motor_2 (ECU) or Kombi_2 (cluster)
 float receivedOilTemp = 0.0f;     // engine oil temperature (degC), from PQ Kombi_2
 uint32_t lastCoolantMs = 0;       // last valid coolant reading; 0 = never
@@ -129,7 +130,7 @@ bool kugaVariant9V4N = false; // V12.00.5: Kuga unit is a 9V4N (off = 8V41, the 
 
 // Volvo P1 live readout - see ESP/Defs.h (the five P1 settings were removed 2026-12-08)
 uint16_t volvoP1SentTorque = 0;                     // last torque sent
-uint8_t volvoP1SentPedal = 0;                       // last pedal byte sent
+uint16_t volvoP1SentPedal = 0;                      // last pedal sent, 10-bit, 0.1 % per count
 uint16_t volvoP1SentRpm = 0;                        // last rpm sent
 uint16_t volvoP1SentFrontRaw = 0;                   // last front wheel speed sent, 0.01 km/h
 uint16_t volvoP1SentRearRaw = 0;                    // last rear wheel speed sent, 0.01 km/h
@@ -848,6 +849,13 @@ float gen41TorqueRequestNm = 0.0f;
 bool ignitionOn()
 {
   return lastKl15Ms != 0 && (millis() - lastKl15Ms) < 2000UL && receivedKl15;
+}
+
+// Boost is only decoded from VAG frames (MQB Motor_04, PQ Motor_7). Other cars never set it, so their
+// boost tile showed a made-up 0 - the Volvo P1 logs carry no boost / MAP signal at all (2026-12-20).
+bool vehicleBoostKnown()
+{
+  return lastBoostMs != 0 && (millis() - lastBoostMs) < ENGINE_TEMP_TIMEOUT_MS;
 }
 
 // ---- Frame-edit blocks (one per CAN ID) -------------------------------------

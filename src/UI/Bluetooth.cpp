@@ -360,7 +360,8 @@ static void buildStatus(uint8_t *p)
     put16(&p[6], receivedVehicleSpeed);
     p[8] = clampPct(receivedPedalValue);
     put16(&p[9], receivedVehicleRpm);
-    put16(&p[11], receivedVehicleBoost);
+    if (vehicleBoostKnown()) put16(&p[11], receivedVehicleBoost);
+    else p[11] = p[12] = 0xFF; // no boost decode on this car
   }
   else
   {

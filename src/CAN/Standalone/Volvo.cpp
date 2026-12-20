@@ -373,7 +373,7 @@ void VolvoP2Gen3_frames100()
 // marked in the send functions below.
 // 2026-12-08: the torque, rpm, wheel and speed frames are the car's own at a 540 (full) reading -
 // Pull-from-standstill.csv -47.11 s, no wheelspin, every input frame caught. Was Drive.csv 56.9 s (30 km/h cruise).
-static const uint8_t VOLVO_P1_0300410E_DATA[8] = {0x9A, 0x0F, 0xB8, 0x51, 0xAA, 0x2F, 0xF7, 0xB8}; // torque 527 / 559, pedal 184 (bytes 0-1, 4-5, 7 rebuilt from the lock %)
+static const uint8_t VOLVO_P1_0300410E_DATA[8] = {0x9A, 0x0F, 0xB8, 0x51, 0xAA, 0x2F, 0xF7, 0xB8}; // torque 527 / 559, pedal 0x3B8 = 952 in b6 bits 1-0 + b7 (bytes 0-1, 4-5, 6 bits 1-0, 7 rebuilt from the lock %)
 static const uint8_t VOLVO_P1_0090411E_DATA[8] = {0x42, 0x29, 0xF1, 0x93, 0x25, 0x00, 0x9C, 0x23}; // rpm 4499 (b2 bits 0-4 + b3)
 static const uint8_t VOLVO_P1_01C04026_DATA[8] = {0x8F, 0x21, 0x8F, 0x35, 0x8F, 0x3F, 0x8F, 0x48}; // wheels RL RR FL FR = 38.73 / 38.93 / 39.03 / 39.12 km/h
 static const uint8_t VOLVO_P1_02104136_DATA[8] = {0xBB, 0x08, 0x3F, 0xFF, 0x24, 0xE0, 0x0F, 0x35}; // vehicle speed 38.93 km/h in bytes 6-7
@@ -494,7 +494,7 @@ static void volvoP1Copy(uint8_t data[8], const uint8_t steady[8])
 //     caught every frame, so the patterns are exact.
 //   - The lock (2026-12-08, no settings): 100 % = the car's own frames at a real
 //     540 reading (Pull-from-standstill.csv -47.11 s, no wheelspin): torque 527 /
-//     559 and pedal 184 scale from 0 with the lock %; rpm 4499 and wheels / road
+//     559 and pedal 952 (10-bit) scale from 0 with the lock %; rpm 4499 and wheels / road
 //     speed 38.7-39.1 km/h stay at that state. Nothing is sent above what the car
 //     sent. lockRequestPercent() gives the lock % (Learn sweep, learn table and
 //     every lock gate already applied).
@@ -517,14 +517,16 @@ static void volvoP1SendEngineTorque(uint8_t lockPercent)
   // logged 540 values (527 / 559) at 100 % - the module follows torque ~1:1
   uint16_t torqueA = 2048 + volvoP1Scale(0, VOLVO_P1_FULL_TORQUE_A, lockPercent);
   uint16_t torqueB = 2048 + volvoP1Scale(0, VOLVO_P1_FULL_TORQUE_B, lockPercent);
-  uint8_t pedal = (uint8_t)volvoP1Scale(0, VOLVO_P1_FULL_PEDAL, lockPercent);
+  uint16_t pedal = (uint16_t)volvoP1Scale(0, VOLVO_P1_FULL_PEDAL, lockPercent); // 10-bit, 0.1 %/count
 
   data[0] = 0x90 | ((torqueA >> 8) & 0x0F); // top nibble steady (9), bottom = torque top 4 bits [KM -][REA none][LOG]
   data[1] = torqueA & 0xFF;                 // torque bottom 8 bits [KM -][REA none][LOG: module follows it ~1:1]
   data[4] = 0xA0 | ((torqueB >> 8) & 0x0F); // top nibble A = brake off, bottom = second torque top 4 bits [KM -][REA none][LOG]
   data[5] = torqueB & 0xFF;                 // second torque bottom 8 bits [KM -][REA none][LOG]
-  data[7] = pedal;                          // accelerator pedal, raw 0-255 [KM -][REA none][LOG: 184 at the 540]
-  // bytes 2, 3, 6: as logged at the 540 [KM -][REA none]
+  data[6] = (uint8_t)((data[6] & 0xFC) | ((pedal >> 8) & 0x03)); // pedal bits 9-8; rest of byte 6 as logged [KM -][REA none][LOG]
+  data[7] = pedal & 0xFF;                   // pedal bits 7-0 [KM -][REA none][LOG: 0x3B8 = 952 at the 540]
+  // bytes 2, 3 and byte 6 bits 7-2: as logged at the 540 [KM -][REA none]
+  // (was byte 7 only, leaving byte 6's pedal bits at 3: 0 % lock still sent 768 = 77 % pedal)
 
   volvoP1SentTorque = torqueA - 2048; // for the live readout
   volvoP1SentPedal = pedal;
