@@ -435,6 +435,7 @@ static void chsDecodeVag(const twai_message_t &m)
     const uint16_t moLadedruckRaw = (uint16_t)(((uint16_t)m.data[5] << 1) | (m.data[4] >> 7)) & 0x01FF;
     const int32_t boostMbar = (int32_t)(moLadedruckRaw * 10.0f + 0.5f) - 1000;
     receivedVehicleBoost = (boostMbar > 0) ? (uint16_t)boostMbar : 0;
+    lastBoostMs = millis();
     break;
   }
 
@@ -458,6 +459,7 @@ static void chsDecodeVag(const twai_message_t &m)
     const uint8_t pqLadedruckRaw = m.data[4];
     const int32_t boostMbar = (int32_t)(pqLadedruckRaw * 10.0f + 0.5f) - 1000;
     receivedVehicleBoost = (boostMbar > 0) ? (uint16_t)boostMbar : 0;
+    lastBoostMs = millis();
     break;
   }
 

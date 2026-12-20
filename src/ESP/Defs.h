@@ -322,6 +322,8 @@ extern bool receivedKl15;          // MQB ZAS_Kl_15 (ignition on), from Klemmen_
 extern uint32_t lastKl15Ms;         // millis() of the last Klemmen_Status_01; 0 = never seen
 bool ignitionOn();                  // KL15 on and fresh; false when unknown
 extern uint16_t receivedVehicleBoost;
+extern uint32_t lastBoostMs;        // millis() of the last boost frame (MQB Motor_04 / PQ Motor_7); 0 = never
+bool vehicleBoostKnown();           // boost decoded within ENGINE_TEMP_TIMEOUT_MS; false on cars with no boost decode -> "--", not 0
 extern float receivedCoolantTemp;   // engine coolant temperature in degC - PQ Motor_2 (0x288) b1 (ECU) else Kombi_2 (0x420) b4; MQB Motor_07 (0x640) b3 (V11.00.16)
 extern float receivedOilTemp;       // engine oil temperature in degC - PQ Kombi_2 (0x420) b3; MQB Motor_07 (0x640) b2 (V11.00.16)
 extern uint32_t lastCoolantMs;      // millis() of the last VALID coolant reading (either source); 0 = never

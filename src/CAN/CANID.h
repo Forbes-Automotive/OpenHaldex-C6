@@ -516,7 +516,7 @@
 // V11.00.13 tags: every P1 ID and byte is [KM -][REA none] - no KMatrix covers the P1 29-bit set
 // (the Volvo DBCs held are 11-bit P3 / V40) and no P1 AWD-module dump exists (audit_volvo_c166 §5).
 // All meanings below are [LOG] (V50 / C30 traces) only.
-#define VOLVO_P1_ENGINE_TORQUE_ID 0x0300410E // 10 ms: two engine torques (12-bit, 2048 = 0), brake switch b4 bit 4 (+ bit 6), pedal b7
+#define VOLVO_P1_ENGINE_TORQUE_ID 0x0300410E // 10 ms: two engine torques (12-bit, 2048 = 0), brake switch b4 bit 4 (+ bit 6), pedal b6 bits 1-0 + b7 (10-bit, 0.1 %)
 #define VOLVO_P1_ENGINE_RPM_ID    0x0090411E // 20 ms: RPM = byte 2 bits 0-4 + byte 3, 1 rpm per count
 #define VOLVO_P1_WHEELS_ID        0x01C04026 // 14 ms: four wheel speeds RL, RR, FL, FR - 16-bit, 0x8000 = stopped
 #define VOLVO_P1_SPEED_ID         0x02104136 // 14 ms: vehicle speed bytes 6-7 (same scale as the wheels)

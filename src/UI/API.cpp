@@ -379,7 +379,8 @@ static void liveOutgoing(AsyncWebServerRequest *request)
         data["speed"] = receivedVehicleSpeed;
         data["throttle"] = int(receivedPedalValue);
         data["rpm"] = receivedVehicleRpm;
-        data["boost"] = receivedVehicleBoost;
+        if (vehicleBoostKnown()) data["boost"] = receivedVehicleBoost; // no boost decode on this car: null = "--"
+        else data["boost"] = nullptr;
     }
     else // chassis CAN not ok: null (shown as "--")
     {
@@ -457,7 +458,8 @@ static void statusOutgoing(AsyncWebServerRequest *request)
         data["tcOn"] = !tcForceModeFlag;
         data["hazardActive"] = hazardForceModeFlag;
         data["rpm"] = receivedVehicleRpm;
-        data["boost"] = receivedVehicleBoost;
+        if (vehicleBoostKnown()) data["boost"] = receivedVehicleBoost; // no boost decode on this car: null = "--"
+        else data["boost"] = nullptr;
     }
     else // if chassis CAN not ok, set related values to null (displayed as "--" in the UI)
     {

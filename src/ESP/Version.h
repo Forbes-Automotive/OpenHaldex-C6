@@ -1366,6 +1366,15 @@ V12.00.5 - (2026-12-20, BETA, not tested in a car yet) RE cross-check fixes: Kug
           engine torque field as SIGNED, so the default sweep (raw 1020 -> 540) is negative torque. On = raw 5 -> 480
           (positive, rising with the lock). Which one the car follows needs a car test.
         - Web cache key 20261220b.
+        Re-release 2026-12-20 (same version):
+        - Volvo P1: the pedal is 10-bit (byte 6 bits 1-0 + byte 7, 0.1 %/count), not byte 7 alone. The dashboard
+          throttle wrapped 0-100 % three to four times per stroke, and the throttle lock curve / pedal threshold used
+          that. Standalone / OEM 0x0300410E now sends all 10 bits (full = 952, the logged 540 frame); before, 0 %
+          lock still sent 768 counts (77 % pedal) in byte 6.
+        - Boost shows "--" (web, Bluetooth, ESP-NOW) unless a boost frame is decoded (VAG MQB Motor_04 / PQ Motor_7).
+          Other cars showed a made-up 0. The Volvo P1 logs have no boost / MAP signal on the bus.
+        - Volvo P1 Haldex oil temperature: no change - read over D2 (A6 00 02) with Live Diagnostics on, as since
+          V11.00.18 (not yet confirmed on a P1).
 */
 
 
