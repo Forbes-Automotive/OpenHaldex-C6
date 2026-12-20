@@ -129,7 +129,7 @@ bool kugaVariant9V4N = false; // V12.00.5: Kuga unit is a 9V4N (off = 8V41, the 
 
 // Volvo P1 live readout - see ESP/Defs.h (the five P1 settings were removed 2026-12-08)
 uint16_t volvoP1SentTorque = 0;                     // last torque sent
-uint8_t volvoP1SentPedal = 0;                       // last pedal byte sent
+uint16_t volvoP1SentPedal = 0;                      // last pedal sent, 10-bit, 0.1 % per count
 uint16_t volvoP1SentRpm = 0;                        // last rpm sent
 uint16_t volvoP1SentFrontRaw = 0;                   // last front wheel speed sent, 0.01 km/h
 uint16_t volvoP1SentRearRaw = 0;                    // last rear wheel speed sent, 0.01 km/h

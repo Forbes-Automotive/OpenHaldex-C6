@@ -511,7 +511,7 @@ extern volatile uint8_t gen2UnitType; // 0 = not known yet, 1 = 7H0 (its 0x2C0 i
 // every input frame caught (2026-12-08). 0x0300410E = 9A 0F B8 51 AA 2F F7 B8. Nothing above what the car sent.
 #define VOLVO_P1_FULL_TORQUE_A 527 // 0x0300410E byte 0 bits 0-3 + byte 1, counts above 2048 (logged max 527)
 #define VOLVO_P1_FULL_TORQUE_B 559 // 0x0300410E byte 4 bits 0-3 + byte 5, counts above 2048 (logged max 559)
-#define VOLVO_P1_FULL_PEDAL 184    // 0x0300410E byte 7, raw 0-255 (full throttle logs 231-252; 184 at this 540)
+#define VOLVO_P1_FULL_PEDAL 952    // 0x0300410E byte 6 bits 1-0 + byte 7, 10-bit, 0.1 %/count (0x3B8 = 95.2 % at this 540). Was 184 = byte 7 only
 #define VOLVO_P1_FULL_RPM 4499     // 0x0090411E, 1 rpm/count - 1st gear at 38.9 km/h, fixed whatever the lock
 #define VOLVO_P1_FEEDBACK_FULL 540   // ** CAN CHANGE THIS ** engagement count shown as 100 % (the ceiling in the full pull and the wheelspin logs)
 
@@ -528,7 +528,7 @@ extern volatile uint8_t gen2UnitType; // 0 = not known yet, 1 = 7H0 (its 0x2C0 i
 // Slip at 100 %) are gone - the lock inputs are a logged full-lock state (VOLVO_P1_FULL_*).
 // What we sent last and what came back - shown live on the Volvo P1 card
 extern uint16_t volvoP1SentTorque;      // engine torque counts above zero
-extern uint8_t volvoP1SentPedal;        // pedal byte, 0-255
+extern uint16_t volvoP1SentPedal;       // pedal, 10-bit, 0.1 % per count (0-1000)
 extern uint16_t volvoP1SentRpm;         // rpm
 extern uint16_t volvoP1SentFrontRaw;    // front wheel speed, 0.01 km/h
 extern uint16_t volvoP1SentRearRaw;     // rear wheel / road speed, 0.01 km/h

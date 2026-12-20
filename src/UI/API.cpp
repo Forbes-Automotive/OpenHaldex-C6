@@ -767,7 +767,7 @@ static void statusOutgoing(AsyncWebServerRequest *request)
         p1["standalone"] = isStandalone;
         p1["lockPercent"] = lockRequestPercent();     // the lock % being shown to the module (0-100)
         p1["torque"] = volvoP1SentTorque;             // torque counts above zero
-        p1["pedal"] = volvoP1SentPedal;               // pedal byte, 0-255
+        p1["pedal"] = volvoP1SentPedal;               // pedal, 10-bit, 0.1 % per count
         p1["rpm"] = volvoP1SentRpm;
         p1["frontKmh"] = volvoP1SentFrontRaw / 100.0f; // km/h
         p1["rearKmh"] = volvoP1SentRearRaw / 100.0f;   // km/h
