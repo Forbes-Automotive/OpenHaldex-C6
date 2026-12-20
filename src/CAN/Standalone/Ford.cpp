@@ -547,15 +547,20 @@ static const uint16_t KUGA_CEILING_C[101] = {
     1009, 1029, 1055, 1081, 1107, 1133, 1159, 1185, 1211, 1237,
     1262};
 
-// lock % -> ESP torque ceiling C (0x211 b2[3:0]:b3). In OEM the car's own ESP ceiling is never exceeded - its
-// traction / stability limit stays in charge.
+// lock % -> ESP torque ceiling C (0x211 b2[3:0]:b3), min'd with the car's own field-3 ceiling in OEM.
+// RE ch25 §6.1: on the 8V41 that min only limits the closed-loop part - from ~46 % parked the open loop (from our
+// torque) governs, so the car's ceiling does not pull our lock down there; its field 1 / 2 release still does.
+// On the 9V4N (min(demand, 8C), no open-loop path - ch26 §5) the car's ceiling always holds.
+// 9V4N (V12.00.5): C = round(35 + 19.65 x %), 100 % = C 2000 (ch26 §6 / §8.1).
 static uint16_t kugaCeilingForPercent(uint8_t lockPercent)
 {
   if (lockPercent > 100)
   {
     lockPercent = 100;
   }
-  uint16_t c = KUGA_CEILING_C[lockPercent];
+  uint16_t c = kugaVariant9V4N
+                   ? (uint16_t)(KUGA_9V4N_C_ZERO + ((uint32_t)(KUGA_9V4N_C_FULL - KUGA_9V4N_C_ZERO) * lockPercent + 50) / 100)
+                   : KUGA_CEILING_C[lockPercent];
   if (!isStandalone && kugaCarTorqueCeiling != 0xFFFF && kugaCarTorqueCeiling < c)
   {
     c = kugaCarTorqueCeiling;
@@ -647,7 +652,14 @@ void FordKuga_frames10()
   // demand, it never opens; "brake switch" is INF from the Focus RS log]). 2026-11-27: THE LEVER - T(%) from
   // KUGA_TORQUE_NM (lockfix_ford_kuga_lever §5); idle 25 Nm at 0 % (the clutch is opened by field 1 then).
   // w1 / w2 (min / max available) are not read - kept as the trace.
-  const uint16_t tq = (uint16_t)((lockAsked ? KUGA_TORQUE_NM[lockPercent > 100 ? 100 : lockPercent] : KUGA_IDLE_TORQUE_NM) + 512);
+  // V12.00.5: on a 9V4N the torque is fixed at KUGA_9V4N_TORQUE_NM (300 Nm) - above 488 Nm it opens the clutch
+  // (range check, mode 6, no DTC - RE ch26 §4); its demand is already at maximum for 0..488 Nm, C is the lever.
+  uint16_t tqNm = KUGA_IDLE_TORQUE_NM;
+  if (lockAsked)
+  {
+    tqNm = kugaVariant9V4N ? KUGA_9V4N_TORQUE_NM : KUGA_TORQUE_NM[lockPercent > 100 ? 100 : lockPercent];
+  }
+  const uint16_t tq = (uint16_t)(tqNm + 512);
   d[0] = (uint8_t)((tq >> 8) & 0x1F); // b0[4:0] w0 bits 12-8 [KM -] [REA #20: 13-bit b0[4:0]:b1 F105E = (raw-512) x 4 (1 Nm/bit +512, INF); > ~620 Nm caps the demand at C 1281 (#92); b0 bit 5 no reader]
   d[1] = (uint8_t)(tq & 0xFF);        // b1 w0 bits 7-0 [KM -] [REA: see b0]
   d[2] = 0x02; // minimum torque word high byte (0x0219 in the trace); bit 6 = brake [KM -] [REA #20: bit 6 -> F1056 (mode 2 + preload off), bit 7 no reader, b2[4:0]:b3 no signal]

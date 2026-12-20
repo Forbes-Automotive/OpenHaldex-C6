@@ -337,6 +337,10 @@ function updateVolvoSaabHint(gen) {
   // Gen 5 Lock Calibration card (V11.00.12): 0CQ / VAQ only
   const gen5Card = document.getElementById("gen5CalibrationCard");
   if (gen5Card) gen5Card.style.display = (gen === 50 || gen === 52) ? "" : "none";
+  const kugaCard = document.getElementById("kugaVariantCard");
+  if (kugaCard) kugaCard.style.display = (gen === 45) ? "" : "none"; // V12.00.5: 8V41 / 9V4N tables
+  const volvo21Card = document.getElementById("volvoP2G2LeverCard");
+  if (volvo21Card) volvo21Card.style.display = (gen === 21) ? "" : "none"; // V12.00.5: gen 21 torque lever sign
   // Drive mode select (MQB Charisma frames): the firmware only reads it for the
   // Gen5 VW generations (isMqbDriveModeGeneration in CHS.cpp)
   const mqbDriveMode = DRIVE_MODE_GENS.includes(gen);
@@ -514,6 +518,10 @@ async function initStoredSettings() {
       data.invertHandbrake || false;
     // Follow ABS defaults ON (V11.00.0): only an explicit false turns it off
     document.getElementById("followABS").checked = data.followABS !== false;
+    const kuga9V4N = document.getElementById("kugaVariant9V4N");
+    if (kuga9V4N) kuga9V4N.checked = data.kugaVariant9V4N || false;
+    const v21Pos = document.getElementById("volvoP2G2PositiveTorque");
+    if (v21Pos) v21Pos.checked = data.volvoP2G2PositiveTorque || false;
 
     document.getElementById("broadcastOpenHaldexOverCAN").checked =
       data.broadcastOpenHaldexOverCAN || false;
@@ -1940,6 +1948,8 @@ function initSettings() {
     "followHandbrake",
     "invertHandbrake",
     "followABS",
+    "kugaVariant9V4N",
+    "volvoP2G2PositiveTorque",
     "broadcastOpenHaldexOverCAN",
     "espNowEnabled",
     "espNowControl",
@@ -4517,7 +4527,7 @@ const BACKUP_GENERAL_KEYS = [
   "tcForceMode", "tcForceModeValue", "hazardForceMode", "hazardForceModeValue",
   "extButtonForceMode", "extBtnForceModeValue", "forceModesPriority", "driveModeForce", "driveModeForceValues",
   "disableOnboardButton", "disableExternalButton",
-  "followBrake", "invertBrake", "followHandbrake", "invertHandbrake", "followABS",
+  "followBrake", "invertBrake", "followHandbrake", "invertHandbrake", "followABS", "kugaVariant9V4N", "volvoP2G2PositiveTorque",
   "fixHunting", "dangerZoneEnabled", "esp14MinFloorPct", "bpkCeilingNm",
   "steeringScaleEnabled", "lockReleaseEnabled", "lockReleaseRatePerSec", "liveDiagEnabled", "ledBrightness",
   "slipWheelbaseMm", "slipTrackFrontMm", "slipTrackRearMm", "slipSteeringRatio",
@@ -5046,6 +5056,10 @@ function haldexWarningText(warning) {
     return "the Haldex temperature sensor has failed";
   } else if (warning === "faultStored") {
     return "a fault is stored in the Haldex (scan it with VCDS / ODIS)";
+  } else if (warning === "kugaIs9V4N") {
+    return "this Kuga unit is a 9V4N - tick \"9V4N unit\" in Settings (above 71 % it opens fully)";
+  } else if (warning === "kugaIs8V41") {
+    return "this Kuga unit is an 8V41 - untick \"9V4N unit\" in Settings";
   }
   return warning; // a warning this page doesn't know yet: show it as sent
 }

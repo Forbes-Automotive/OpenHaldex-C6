@@ -414,21 +414,18 @@ static float getExpertLockTarget()
 
 // Steering-angle third axis (FWD bias): returns a 0-100% multiplier for the
 // lock target based on |steering-wheel angle|. Max lock at low angle, reduced
-// lock as angle grows. Only gens with a steering source (2/4/50/52) use it;
-// unsupported gens or stale/absent steering data return 100 (no reduction).
+// lock as angle grows. V12.00.5: no generation list - whenever fresh steering data with a known scale is decoded,
+// the curve applies (the user's rule). Stale / absent data, or an estimated scale (Volvo P1 / P3), returns 100.
 // This is the curve on its own - getSteeringLockScale() below adds the
 // throttle override on top.
 static float getSteeringCurveScale()
 {
-  const bool supported = (haldexGeneration == 2 || haldexGeneration == 4 ||
-                          haldexGeneration == 50 || haldexGeneration == 52 ||
-                          isMagnaGeneration(haldexGeneration)); // V12.00.0: LWI_01 (stale = no reduction)
-  if (!supported)
-    return 100.0f;
   if (!steeringScaleEnabled)
     return 100.0f; // feature disabled -> full lock, no reduction
   if (receivedSteeringMs == 0 || (millis() - receivedSteeringMs) > steeringStaleMs)
     return 100.0f; // no/stale steering -> full lock, bias off
+  if (receivedSteeringEstimated)
+    return 100.0f; // V12.00.5: angle scale not confirmed on a car (Volvo P1 / P3) - never steer the lock on a guess
 
   float angle = fabsf(receivedSteeringAngle);
   angle = constrain(angle, 0, (float)steeringArray[steeringArrayCount - 1]);
@@ -797,6 +794,10 @@ bool brakeForHaldex()
   {
     return false; // Follow Brake off: the Haldex is not told about the brake
   }
+  if (haldexLearnActive || longLearnActive)
+  {
+    return false; // V12.00.5 (Adam): Learn must lock with the car parked on the brake - neither our gate nor the unit is told
+  }
   if (brakeActive)
   {
     return true; // brake input wire
@@ -815,6 +816,10 @@ bool handbrakeForHaldex()
   if (!followHandbrake)
   {
     return false; // Follow Handbrake off
+  }
+  if (haldexLearnActive || longLearnActive)
+  {
+    return false; // V12.00.5 (Adam): Learn must lock parked on the handbrake - neither our gate nor the unit is told
   }
   if (handbrakeActive)
   {

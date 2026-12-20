@@ -614,6 +614,7 @@ static void chsDecodeVag(const twai_message_t &m)
     const uint16_t lrwRaw = (((uint16_t)(m.data[1] & 0x7F) << 8) | m.data[0]);
     receivedSteeringAngle = lrwRaw * 0.04375f;
     receivedSteeringNegative = bitRead(m.data[1], 7); // LW1_LRW_Sign
+    receivedSteeringEstimated = false;
     receivedSteeringMs = millis();
     break;
   }
@@ -626,6 +627,7 @@ static void chsDecodeVag(const twai_message_t &m)
     const uint16_t lwiRaw = (((uint16_t)(m.data[3] & 0x1F) << 8) | m.data[2]);
     receivedSteeringAngle = lwiRaw * 0.1f;
     receivedSteeringNegative = bitRead(m.data[3], 5); // LWI_VZ_Lenkradwinkel
+    receivedSteeringEstimated = false;
     receivedSteeringMs = millis();
     break;
   }
@@ -981,13 +983,14 @@ static void chsDecodeVolvoP1(const twai_message_t &frame)
   }
   else if (frame.identifier == VOLVO_P1_STEERING_ID)
   {
-    // V11.00.16: steering angle, display only (Diagnostics "Steering Health" / angle). The P1 is not in the
-    // steering lock-scale list (getSteeringCurveScale: VAG gens only), so this never changes the lock.
+    // V11.00.16: steering angle, display only (Diagnostics "Steering Health" / angle). V12.00.5: flagged as an
+    // estimated scale, so the steering curve ignores it until the scale is checked on a car.
     // b0 bits 0-3 + b1 = 12-bit, 2048 = straight, + = right [KM -][REA none][LOG: holds when parked turned].
     const int32_t raw = (int32_t)(((frame.data[0] & 0x0F) << 8) | frame.data[1]);
     const int32_t fromCentre = raw - 2048;
     receivedSteeringAngle = fabsf((float)fromCentre * VOLVO_P1_STEER_DEG_PER_COUNT); // scale estimated (CAN/CANID.h)
     receivedSteeringNegative = (fromCentre < 0);
+    receivedSteeringEstimated = true;
     receivedSteeringMs = millis();
   }
 }
@@ -1033,12 +1036,13 @@ static void chsDecodeVolvoGen4(const twai_message_t &frame)
     }
     else if (frame.identifier == VOLVO_P3_STEER29_ID)
     {
-      // Display only (gen 43 is not in the steering lock-scale list until the scale
-      // and centre are checked on a car)
+      // Display only: flagged as estimated (V12.00.5), so the steering curve ignores it until the scale
+      // and centre are checked on a car
       const int32_t raw = (int32_t)((frame.data[2] << 8) | frame.data[3]); // b2-3 [KM -][REA: not an AWD-module frame][LOG estimate]
       const int32_t fromCentre = raw - VOLVO_P3_STEER_CENTRE; // + = right in the S60 log
       receivedSteeringAngle = fabsf((float)fromCentre * VOLVO_P3_STEER_DEG_PER_COUNT);
       receivedSteeringNegative = (fromCentre < 0);
+      receivedSteeringEstimated = true;
       receivedSteeringMs = millis();
     }
     return;
@@ -1200,6 +1204,16 @@ static void applyBrakeHandbrakeCANOverride(twai_message_t &m)
   if (handbrakeFromCAN || handbrakeActive)
   {
     handbrakeOut = true;
+  }
+  // V12.00.5 (Adam): during Learn the car may be parked on the brake / handbrake - the unit must not see either,
+  // or it opens the clutch on its own. The car's bits are cleared on the frames below whatever Follow says.
+  const bool learnRunning = haldexLearnActive || longLearnActive;
+  const bool followBrake = ::followBrake || learnRunning;         // edit the brake bits (clear them while learning)
+  const bool followHandbrake = ::followHandbrake || learnRunning; // edit the handbrake bits (clear them while learning)
+  if (learnRunning)
+  {
+    brakeOut = false;
+    handbrakeOut = false;
   }
 
   switch (haldexGeneration)

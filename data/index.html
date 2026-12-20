@@ -9,7 +9,7 @@
     <meta http-equiv="Expires" content="0">
 
     <title>OpenHaldex-C6</title>
-    <link rel="stylesheet" href="style.css?v=20261218c">
+    <link rel="stylesheet" href="style.css?v=20261220b">
 
     <!-- Favicons -->
     <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
@@ -811,6 +811,30 @@
                 </div>
             </section>
 
+            <section class="card" id="kugaVariantCard">
+                <h2>Ford Kuga Unit</h2>
+                <div class="toggle-group">
+                    <label class="toggle">
+                        <input type="checkbox" id="kugaVariant9V4N">
+                        <span class="toggle-slider"></span>
+                        <span class="toggle-label">9V4N unit</span>
+                    </label>
+                </div>
+                <p class="hint">Off = 8V41. A 9V4N left on 8V41 opens fully above 71 %. Live Diagnostics shows which unit it is.</p>
+            </section>
+
+            <section class="card" id="volvoP2G2LeverCard">
+                <h2>Volvo P2 (Gen 21) Lever</h2>
+                <div class="toggle-group">
+                    <label class="toggle">
+                        <input type="checkbox" id="volvoP2G2PositiveTorque">
+                        <span class="toggle-slider"></span>
+                        <span class="toggle-label">Positive torque lever</span>
+                    </label>
+                </div>
+                <p class="hint">Standalone only. Test setting: try it if the default gives too little lock.</p>
+            </section>
+
             <section class="card" id="gen5CalibrationCard">
                 <h2>Gen 5 Lock Calibration</h2>
                 <p class="hint">Gen5 (0CQ/VAQ) only. Defaults change nothing.</p>
@@ -1599,7 +1623,7 @@
             </section>
         </div>
 
-        <script src="./app.js?v=20261218c" type="text/javascript"></script>
+        <script src="./app.js?v=20261220b" type="text/javascript"></script>
         <!-- The device now serves app.js/style.css with Cache-Control: no-cache
              (ETag revalidation), so this ?v= no longer needs bumping. It was
              changed once to escape the year-long cache older builds handed out. -->

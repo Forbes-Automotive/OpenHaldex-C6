@@ -7,6 +7,7 @@
 // ---- Statics -------------------------------------------------------------------
 
 static bool gen2LoginLoaded = false;
+static bool tp20KLine = false;           // V12.00.5: the open channel is the 7H0's short channel (K-line KWP inside)
 static uint32_t gen2LoginBlockedMs = 0;  // millis() of the last 7F 27 36 / 37, 0 = none
 
 // ---- KWP2000-over-VW-TP2.0 diagnostics — Gen2 / Gen4 (PQ) Haldex ----
@@ -71,6 +72,7 @@ static void tp20Disconnect(uint32_t testerTxId)
         tp20SendRaw(testerTxId, &disc, 1);
     }
     kwpTp20EcuTxId = 0;
+    tp20KLine = false;
 }
 
 // VW/VAG KWP2000 measuring-block scaling. Each measured value is a 3-byte
@@ -171,10 +173,11 @@ static void tp20ClearValues()
 
 // Open the TP2.0 channel and negotiate timing. On success testerTxId/ecuTxId
 // hold the data-channel IDs and kwpTp20EcuTxId is set so RX routing is live.
-static bool tp20OpenChannel(uint32_t &testerTxId, uint32_t &ecuTxId, uint32_t timeoutMs)
+static bool tp20OpenChannelStd(uint32_t &testerTxId, uint32_t &ecuTxId, uint32_t timeoutMs)
 {
     xQueueReset(tp20RxQueue);
     kwpTp20EcuTxId = 0;
+    tp20KLine = false;
 
     uint8_t rxLow, rxPre, txLow, txPre;
     tp20EncodeId(0, false, rxLow, rxPre);                    // let the ECU assign the tester->ECU id
@@ -206,6 +209,161 @@ static bool tp20OpenChannel(uint32_t &testerTxId, uint32_t &ecuTxId, uint32_t ti
     return true;
 }
 
+// ---- V12.00.5: Gen2 7H0 short channel with K-line KWP2000 inside (RE re_gen2_7h0 15 §5, C6_HANDOFF C5) ----
+// The 7H0 accepts the 7-byte setup but never answers it (its transmitter has no caller). Its own path:
+//   setup   0x200 "0A C0 40" (3 bytes)       -> 0x20A "00 D0 AA": tester sends on 0x740, the unit on 0x7AA
+//   timing  "A0 0F 8A FF 32 FF"              -> "A1 0F 94 82 81 F4"
+//   data    TP frames (2x = more, 1x = last + ACK wanted) carrying K-line bytes, NO 2-byte length prefix;
+//           the unit's receive sequence restarts at 0 after each of its responses, so ours does too
+//   init    "A2" -> "55 6B 8F" (5-baud init emulation), then "70" -> "5D"
+//   KWP     [0x80 | n][1C][F1][data n][sum8]  ->  [0x80 | n][F1][1C][data][sum8], or 0x80 + a separate length byte
+// Emulated end to end on the 7H0 image incl. the level-3 login (key = seed + 0x762B -> 67 04 34). Not yet on a unit.
+
+// Send one raw K-line payload as TP frames (no length prefix).
+static bool tp20KLineSend(uint32_t testerTxId, const uint8_t *msg, uint8_t len, uint8_t &txSeq)
+{
+    uint8_t sent = 0;
+    while (sent < len)
+    {
+        uint8_t frame[8];
+        uint8_t chunk = (uint8_t)(len - sent);
+        if (chunk > 7) chunk = 7;
+        memcpy(&frame[1], msg + sent, chunk);
+        sent = (uint8_t)(sent + chunk);
+        const bool last = (sent >= len);
+        frame[0] = (uint8_t)((last ? 0x10 : 0x20) | (txSeq & 0x0F));
+        if (!tp20SendRaw(testerTxId, frame, (uint8_t)(chunk + 1))) return false;
+        txSeq = (uint8_t)((txSeq + 1) & 0x0F);
+        if (!last) vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    return true;
+}
+
+// Collect one raw K-line response (until the unit's last frame), ACK it and restart our sequence.
+// Returns the byte count, 0 on timeout / disconnect.
+static uint16_t tp20KLineRecv(uint32_t testerTxId, uint32_t ecuTxId, uint8_t *out, uint16_t cap, uint32_t deadline, uint8_t &txSeq)
+{
+    uint16_t off = 0;
+    while ((int32_t)(deadline - millis()) > 0)
+    {
+        twai_message_t f{};
+        if (!tp20RecvId(ecuTxId, f, deadline)) return 0;
+        if (f.data_length_code == 0) continue;
+        const uint8_t op = f.data[0] >> 4;
+        if (op == 0x0B || op == 0x09) continue; // the unit's ACK of our frames
+        if (op > 0x03)
+        {
+            if (f.data[0] == 0xA8) return 0;    // the unit closed the channel
+            continue;                           // other channel management
+        }
+        for (uint8_t i = 1; i < f.data_length_code && off < cap; i++) out[off++] = f.data[i];
+        if (op == 0x00 || op == 0x01)
+        {
+            (void)tp20SendAck(testerTxId, f.data[0] & 0x0F);
+            txSeq = 0; // the 7H0 restarts its receive sequence after each of its responses
+            return off;
+        }
+    }
+    return 0;
+}
+
+// One KWP request over the 7H0 channel. Same contract as kwpTp20Transact (returns the KWP payload length).
+static uint8_t kwpKLineTransact(uint32_t testerTxId, uint32_t ecuTxId, const uint8_t *req, uint8_t reqLen,
+                                uint8_t &txSeq, uint8_t *out, uint8_t outCap, uint32_t timeoutMs)
+{
+    if (reqLen == 0 || reqLen > 63) return 0; // n is 6 bits in the format byte
+    uint8_t msg[68];
+    msg[0] = (uint8_t)(0x80 | reqLen);
+    msg[1] = 0x1C; // target: the Haldex (K-line address)
+    msg[2] = 0xF1; // source: tester
+    memcpy(&msg[3], req, reqLen);
+    uint8_t sum = 0;
+    for (uint8_t i = 0; i < 3 + reqLen; i++) sum = (uint8_t)(sum + msg[i]);
+    msg[3 + reqLen] = sum;
+    if (!tp20KLineSend(testerTxId, msg, (uint8_t)(reqLen + 4), txSeq)) return 0;
+
+    uint32_t deadline = millis() + timeoutMs;
+    static uint8_t raw[264];
+    while (true)
+    {
+        const uint16_t rlen = tp20KLineRecv(testerTxId, ecuTxId, raw, sizeof(raw), deadline, txSeq);
+        if (rlen < 4) return 0;
+        uint16_t n = raw[0] & 0x3F;
+        uint16_t h = 3;
+        if (n == 0) { n = raw[3]; h = 4; } // format byte 0x80: the length is a separate byte
+        if (rlen < h + n + 1 || n == 0 || n > outCap) return 0;
+        uint8_t chk = 0;
+        for (uint16_t i = 0; i < h + n; i++) chk = (uint8_t)(chk + raw[i]);
+        if (chk != raw[h + n])
+        {
+            DEBUG("KWP 7H0 - bad checksum");
+            return 0;
+        }
+        memcpy(out, &raw[h], n);
+        if (n >= 3 && out[0] == 0x7F && out[2] == 0x78) // response pending (the clear does this) - wait for the real one
+        {
+            deadline = millis() + 5000;
+            continue;
+        }
+        return (uint8_t)n;
+    }
+}
+
+static bool tp20OpenChannel7H0(uint32_t &testerTxId, uint32_t &ecuTxId, uint32_t timeoutMs)
+{
+    xQueueReset(tp20RxQueue);
+    kwpTp20EcuTxId = 0;
+    tp20KLine = false;
+
+    const uint8_t setup[3] = {KWP_TP20_HALDEX_ADDR, 0xC0, KWP_TP20_7H0_CHANNEL};
+    if (!tp20SendRaw(KWP_TP20_SETUP_TX_ID, setup, sizeof(setup))) return false;
+    twai_message_t resp{};
+    if (!tp20RecvId(KWP_TP20_SETUP_RX_ID, resp, millis() + timeoutMs)) return false;
+    if (resp.data_length_code < 3 || resp.data[1] != 0xD0) return false; // 00 D0 AA
+    testerTxId = KWP_TP20_7H0_DATA_BASE | KWP_TP20_7H0_CHANNEL;           // 0x740
+    ecuTxId = KWP_TP20_7H0_DATA_BASE | resp.data[2];                      // 0x7AA
+    kwpTp20EcuTxId = ecuTxId;
+
+    const uint8_t params[6] = {0xA0, 0x0F, 0x8A, 0xFF, 0x32, 0xFF};
+    if (!tp20SendRaw(testerTxId, params, sizeof(params))) return false;
+    twai_message_t pr{};
+    if (!tp20RecvId(ecuTxId, pr, millis() + 500)) return false;
+    if (pr.data_length_code < 1 || (pr.data[0] & 0xF0) != 0xA0) return false; // A1
+
+    // 5-baud init emulation: A2 -> 55 6B 8F, then the inverted key byte 70 -> 5D
+    uint8_t seq = 0;
+    uint8_t r[8];
+    const uint8_t init1 = 0xA2;
+    if (!tp20KLineSend(testerTxId, &init1, 1, seq)) return false;
+    uint16_t n = tp20KLineRecv(testerTxId, ecuTxId, r, sizeof(r), millis() + 500, seq);
+    if (n < 3 || r[0] != 0x55) return false;
+    const uint8_t init2 = (uint8_t)~r[2]; // ~0x8F = 0x70
+    if (!tp20KLineSend(testerTxId, &init2, 1, seq)) return false;
+    n = tp20KLineRecv(testerTxId, ecuTxId, r, sizeof(r), millis() + 500, seq);
+    if (n < 1) return false;
+
+    tp20KLine = true;
+    DEBUG("KWP TP2.0 - 7H0 short channel open (0x%03lX / 0x%03lX)", (unsigned long)testerTxId, (unsigned long)ecuTxId);
+    return true;
+}
+
+// Open the Haldex's diagnostic channel. Gen2: a known 7H0 (0x2C0 DLC 8) goes straight to its short channel;
+// otherwise the standard 7-byte setup first and, on no answer, the short one (a 7H0 not identified yet).
+static bool tp20OpenChannel(uint32_t &testerTxId, uint32_t &ecuTxId, uint32_t timeoutMs)
+{
+    if (haldexGeneration == 2 && gen2UnitType == 1)
+    {
+        if (tp20OpenChannel7H0(testerTxId, ecuTxId, timeoutMs)) return true;
+        return tp20OpenChannelStd(testerTxId, ecuTxId, timeoutMs);
+    }
+    if (tp20OpenChannelStd(testerTxId, ecuTxId, timeoutMs)) return true;
+    if (haldexGeneration == 2 && gen2UnitType != 2) // not a known 1K0
+    {
+        return tp20OpenChannel7H0(testerTxId, ecuTxId, timeoutMs);
+    }
+    return false;
+}
+
 // Send one KWP request telegram and collect the response. Returns the KWP
 // payload length (>=1) on success, 0 on failure/timeout. txSeq is the running
 // TP2.0 send sequence and is advanced across calls (one step per frame sent).
@@ -226,6 +384,10 @@ static uint8_t kwpTp20Transact(uint32_t testerTxId, uint32_t ecuTxId, const uint
                                uint8_t reqLen, uint8_t &txSeq, uint8_t *out, uint8_t outCap,
                                uint32_t timeoutMs)
 {
+    if (tp20KLine)
+    {
+        return kwpKLineTransact(testerTxId, ecuTxId, req, reqLen, txSeq, out, outCap, timeoutMs); // V12.00.5: 7H0
+    }
     if (reqLen == 0 || reqLen > KWP_TP20_MAX_REQUEST)
     {
         DEBUG("KWP TP2.0 - request of %u bytes not sent (1..%u)", (unsigned)reqLen, (unsigned)KWP_TP20_MAX_REQUEST);

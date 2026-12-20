@@ -226,7 +226,7 @@ void fordDiagPoll()
             }
             else if (r == 0)
             {
-                fordDiagVariant = 2; // neither: treat as the newer set, its DIDs answer or NRC on their own
+                fordDiagVariant = 3; // neither: not identified - poll the 9V4N set, its DIDs answer or NRC on their own (V12.00.5: 3, not 2, so no variant warning)
             }
         }
         if (r >= 0)

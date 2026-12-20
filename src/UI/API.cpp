@@ -694,6 +694,11 @@ static void statusOutgoing(AsyncWebServerRequest *request)
                 warnings.add("faultStored"); // fault stored in the unit's memory
             }
         }
+        // V12.00.5: Live Diagnostics identified the Kuga unit and the "9V4N unit" setting disagrees
+        if (haldexGeneration == GEN_FORD_KUGA && (fordDiagVariant == 1 || fordDiagVariant == 2) && ((fordDiagVariant == 2) != kugaVariant9V4N))
+        {
+            warnings.add(fordDiagVariant == 2 ? "kugaIs9V4N" : "kugaIs8V41");
+        }
         if (isMagnaGeneration(haldexGeneration))
         {
             // V12.00.0 Magna: no fault bits in its status frames - behaviour checks + the fault count instead
@@ -769,7 +774,7 @@ static void statusOutgoing(AsyncWebServerRequest *request)
         if (haldexOk)
         {
             p1["engagementCount"] = volvoP1EngagementCount; // 0-1023, 540 = full
-            p1["status"] = receivedHaldexState;             // 0x1960000A byte 5: 0x2E engine off, 0x2C / 0x3C running (bit 1 = engine off)
+            p1["status"] = receivedHaldexState;             // 0x1960000A byte 5: bits 0-1 authority (2 = engine off / none), bits 2-3 = 3 monitors ok, bits 4-5 fault memory (3 = code stored) - RE ch21
         }
         else
         {
@@ -1081,6 +1086,8 @@ static void settingsOutgoing(AsyncWebServerRequest *request)
     data["followHandbrake"] = followHandbrake;
     data["invertHandbrake"] = invertHandbrake;
     data["followABS"] = followABS; // V11.00.0
+    data["kugaVariant9V4N"] = kugaVariant9V4N; // V12.00.5
+    data["volvoP2G2PositiveTorque"] = volvoP2G2PositiveTorque; // V12.00.5
 
     data["broadcastOpenHaldexOverCAN"] = broadcastOpenHaldexOverCAN;
     data["espNowEnabled"] = espNowEnabled; // gauges over ESP-NOW (can2gauge)
@@ -1448,6 +1455,16 @@ static void settingsIncoming(AsyncWebServerRequest *request, const String &body)
     if (data["followABS"].is<bool>())
     {
         followABS = data["followABS"]; // V11.00.0: off = our lock overrules the ABS
+    }
+
+    if (data["volvoP2G2PositiveTorque"].is<bool>())
+    {
+        volvoP2G2PositiveTorque = data["volvoP2G2PositiveTorque"]; // V12.00.5: gen 21 standalone torque lever sign
+    }
+
+    if (data["kugaVariant9V4N"].is<bool>())
+    {
+        kugaVariant9V4N = data["kugaVariant9V4N"]; // V12.00.5: Kuga torque / ceiling tables for a 9V4N
     }
 
     if (data["espNowEnabled"].is<bool>())
