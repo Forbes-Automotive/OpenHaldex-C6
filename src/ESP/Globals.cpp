@@ -80,6 +80,7 @@ bool receivedLockRequestValid = false; // Gen5 0CQ: 0x118 b1 bit 6 [KM ALR_Sende
 float receivedPedalValue = 0;
 uint16_t receivedVehicleSpeed = 0;
 float receivedSteeringAngle = 0; // steering-wheel angle magnitude (deg, abs)
+bool receivedSteeringEstimated = false; // V12.00.5: true = estimated scale (Volvo P1 / P3), the steering curve does not use it
 uint32_t receivedSteeringMs = 0; // millis() of last decoded steering frame (0 = never)
 bool receivedSteeringNegative = false; // steering direction sign for slip geometry
 
@@ -123,6 +124,8 @@ bool followBrake = false;
 bool invertBrake = false;
 bool followHandbrake = false;
 bool followABS = true; // V11.00.0: open the clutch while the ABS is braking (the Haldex's own safety); off = our lock overrules the ABS
+bool volvoP2G2PositiveTorque = false; // V12.00.5: gen 21 torque lever sign (off = RE ch21 sweep 1020 -> 540)
+bool kugaVariant9V4N = false; // V12.00.5: Kuga unit is a 9V4N (off = 8V41, the bench unit)
 
 // Volvo P1 live readout - see ESP/Defs.h (the five P1 settings were removed 2026-12-08)
 uint16_t volvoP1SentTorque = 0;                     // last torque sent
@@ -291,7 +294,7 @@ volatile uint16_t bpkLastSolfNm = 0;
 // is ON again, plus V11's lock request blocks. Stock = untouched passthrough, always.
 const uint64_t frameEditMaskDefaults[FE_GEN_COUNT] = {
     0x0000007FULL, // FE_GEN_1 : 2026-11-27: + Kombi_1 (6, lockpath_gen1_02d F3 - with the 02D's own handbrake wire or the car's Kombi_1, a handbrake pull opens the clutch at our fake 12.8 km/h whatever Follow Handbrake says; ours carries b1.1 = Follow Handbrake only). V11.00.13: + Motor_2 (5) so OEM = standalone (audit_gen1_02d F8: the car's Motor_2 BLS bits put the 02D in its ~11 % brake path, and a car max torque < ~230 Nm caps it below 100 %). Motor_1 (0, demand), Motor_3 (1), Bremse_1 (2, brake bits cleared as V10), Bremse_3 (3, wheel speeds), Bremse_4 (4, ceiling lock request - since V11.00.7 always sent by us while the block is on; V11.00.13: released with 3 x b0 = 0x00 when it stops). V11.00.4: Motor_3 + Bremse_1 back on as V10 (0x19 capped a parked Gen1 at ~42 %)
-    0x00000C7DULL, // FE_GEN_2 : 2026-11-27 (lockpath_gen2_7h0 L2/L3): + Bremse_5 (6), LW_1 (10), Motor_2 (11) - the car's Motor_2 brake bits put the unit in its brake path (cap ~11 %), a missing / uncalibrated car LW_1 caps the target at 80 (~11 %), and with our Motor_2 the car's Bremse_5 pressure could arm the sticky brake-switch fault E47E.12. Motor_1 (0, demand), Bremse_1 (2), Bremse_2 (3), Bremse_3 (4, wheel speeds), Bremse_4 (5, the lock request). V11.00.4: V10's blocks back on; V11.00.8: Motor_3 (1) row removed
+    0x00001C7DULL, // FE_GEN_2 : V12.00.5: + Kombi_1 (12, handbrake b1.1 = Follow Handbrake - RE gap list B2). 2026-11-27 (lockpath_gen2_7h0 L2/L3): + Bremse_5 (6), LW_1 (10), Motor_2 (11) - the car's Motor_2 brake bits put the unit in its brake path (cap ~11 %), a missing / uncalibrated car LW_1 caps the target at 80 (~11 %), and with our Motor_2 the car's Bremse_5 pressure could arm the sticky brake-switch fault E47E.12. Motor_1 (0, demand), Bremse_1 (2), Bremse_2 (3), Bremse_3 (4, wheel speeds), Bremse_4 (5, the lock request). V11.00.4: V10's blocks back on; V11.00.8: Motor_3 (1) row removed
     0x0000002FULL, // FE_GEN_4 : 2026-11-27 (lockpath_gen4_0br #1): Bremse_3 (4) OFF in OEM - our four equal speeds hid real wheel slip from the 0BR's clutch-plate heat model, so its 300 C plate cut-out could never fire (not needed for lock, §8). LW_1 (0), Motor_1 (1, our steady 2000 rpm frame - not lock-scaled since V11; its rpm is the 0BR's lock enable, audit_gen4_0br #28/FI-1, so the car's real rpm never reaches the unit while this is on), Bremse_1 (2, our frame: car's ABS bit only), Bremse_2 (3), Bremse_3 (4, wheel speeds), Bremse_4 (5, the lock request). V11.00.4: V10's blocks back on (V11.00.0 had 0x32)
     0x000000FEULL, // FE_GEN_50: 2026-11-27 (lockfix_gen5_0cq_speeds): ESP_19 (0) OFF in OEM - the car's real wheel speeds feed the 0CQ's clutch-temperature model (its slip protection); ours are 0 km/h now and not needed for lock. ESP_19 (0, wheel speeds), Getriebe_11 (1), Motor_12 (2), Motor_11 (3), ESP_14 (4, the lock request Min = Max = V), ESP_10 (5), ESP_05 (6, V10 'not braking'), EPB_01 (7). V11.00.4: V10's blocks back on (V11.00.0 had 0x1D). Also gen 52 (VAQ), which shares this mask
     0x0000000FULL, // FE_GEN_51: Motor_1 (0, our static 800 rpm / pedal 0 frame - not lock-scaled since V11; its rpm > ~401 is the 0AY's lock enable - cf20 -> ceiling 0xCD32, lockpath_gen5_0ay §5 - so it must stay on), Bremse_3 (1, wheel speeds), Bremse_4 (2, the lock request), LW_1 (3). V11.00.4: V10's blocks back on (V11.00.0 had 0x06)
@@ -304,7 +307,7 @@ const uint64_t frameEditMaskDefaults[FE_GEN_COUNT] = {
 };
 
 uint64_t frameEditMask[FE_GEN_COUNT] = {
-    0x0000007FULL, 0x00000C7DULL, 0x0000002FULL, 0x000000FEULL, 0x0000000FULL, 0x00002000ULL, 0x0000203FULL, 0x00000019ULL, 0x0000001AULL, 0x00000007ULL, 0x00002040ULL};
+    0x0000007FULL, 0x00001C7DULL, 0x0000002FULL, 0x000000FEULL, 0x0000000FULL, 0x00002000ULL, 0x0000203FULL, 0x00000019ULL, 0x0000001AULL, 0x00000007ULL, 0x00002040ULL};
 
 // Standalone frame-edit defaults: EVERYTHING on. In standalone the module
 // synthesises the whole bus, so all editable frames must be generated by
@@ -909,9 +912,11 @@ static uint64_t frameEditRequired(uint8_t gi, bool standalone)
     // Motor_2 (5, the 02D's "all inputs valid"). = the V11.00.8 defaults, bench + car proven.
     // 2026-11-27 (lockpath_gen1_02d F2): Motor_2 (5) in OEM too - saved OFF, the car's max-torque value scales the
     // request (150 Nm engine -> ~86 %) and its brake-light bits arm the 02D's ~11 % brake path.
+    // V12.00.5 (RE gap list B9): + Kombi_1 (6) - off, the car's handbrake bit (or the 02D's own wire) opens the
+    // clutch at our fake 12.8 km/h whatever Follow Handbrake says. Ours carries b1.1 = Follow Handbrake only.
     if (gi == FE_GEN_1)
     {
-        return (1ULL << 0) | (1ULL << 2) | (1ULL << 3) | (1ULL << 4) | (1ULL << 5);
+        return (1ULL << 0) | (1ULL << 2) | (1ULL << 3) | (1ULL << 4) | (1ULL << 5) | (1ULL << 6);
     }
     // Volvo Gen4 P3 (bench 2026-11-07): standalone also needs the CEM configuration page, or limp 32 s after power-up.
     if (gi == FE_GEN_VOLVO_GEN4 && standalone)
@@ -922,23 +927,29 @@ static uint64_t frameEditRequired(uint8_t gi, bool standalone)
     // missing / not calibrated caps the target at 80 (~11 %, L3); the car's Motor_2 (11) brake bits cap it at ~11 %
     // on the brake (L2); with our Motor_2 the car's Bremse_5 (6) pressure could arm the sticky fault E47E.12.
     // Both modes: Motor_1 (0), Bremse_1 (2), Bremse_3 (4), Bremse_4 (5), Bremse_5 (6), LW_1 (10), Motor_2 (11).
+    // V12.00.5 (RE gap list B2/E2): + Kombi_1 (12) - the car's Kombi_1 b1.1 reached the unit with Follow Handbrake
+    // OFF and opened the clutch at our fake 12.8 km/h (emulated); in standalone a missing Kombi_1 risks DTC 01317.
     if (gi == FE_GEN_2)
     {
-        return frameEditLockDriven[gi] | (1ULL << 6) | (1ULL << 10) | (1ULL << 11);
+        return frameEditLockDriven[gi] | (1ULL << 6) | (1ULL << 10) | (1ULL << 11) | (1ULL << 12);
     }
     // Gen4 0BR (lockpath_gen4_0br.md, 2026-11-27): only Motor_1 (1, rpm > ~401 = the limiter / pump enable) and Bremse_4
     // (5, the request) decide lock. Bremse_1 / Bremse_3 are NOT forced: our Bremse_3 hides wheel slip from the unit's
     // plate heat model (its 300 C cut-out), so a user must stay free to pass the car's own Bremse_3 in OEM mode.
+    // V12.00.5 (RE gap list D12): standalone also Bremse_3 (4) - with no wheel speeds at all the 0BR goes to state 6
+    // and lock is 0 after 0.5 s. OEM stays free (the car's own Bremse_3 feeds the plate heat model).
     if (gi == FE_GEN_4)
     {
-        return (1ULL << 1) | (1ULL << 5);
+        return standalone ? ((1ULL << 1) | (1ULL << 4) | (1ULL << 5)) : ((1ULL << 1) | (1ULL << 5));
     }
     // Land Rover FL2 / Evoque (lockpath_landrover.md, 2026-11-27): the unit only ramps its limit up above 401 rpm, so in
     // standalone the rpm frames 0x12A (3, FL2) and 0x100 (4, Evoque) are ours as well as the request frames 0-2.
     if (gi == FE_GEN_LANDROVER_GEN4)
     {
+        // V12.00.5 (RE ch27/28 §2.1): standalone also 0x405 (23) - its CCF page 1 is mandatory, without it the unit
+        // opens for good 4.5 s (FL2) / ~7 s (Evoque) after power-up. In OEM it is never ours (frameEditForbidden).
         const uint64_t oem = frameEditLockDriven[gi] & frameEditMaskDefaults[gi];
-        return standalone ? (oem | (1ULL << 3) | (1ULL << 4)) : oem;
+        return standalone ? (oem | (1ULL << 3) | (1ULL << 4) | (1ULL << 23)) : oem;
     }
     // Ford Kuga (lockpath_ford_kuga.md, bench drop test 2026-11-18/21: 0x1947 fell to 54 / 184 / 184 / 0 without each):
     // OEM 0x205 (1), 0x201 (3), 0x211 (4); standalone also 0x4B0 wheel speeds (2).
@@ -953,6 +964,18 @@ static uint64_t frameEditRequired(uint8_t gi, bool standalone)
     // (leaf_trace/lockpath_<unit>.md, 2026-11-27) decide the final lists.
     const uint64_t defaults = standalone ? frameEditMaskDefaultsSA[gi] : frameEditMaskDefaults[gi];
     return frameEditLockDriven[gi] & defaults;
+}
+
+// V12.00.5: blocks a mode must NEVER make ours - stripped by frameEditKeepRequired.
+// Land Rover 0x405 (23) in OEM: our copy would replace the car's CCF pages (its own VIN-coded page 1 values),
+// so the car's frame must reach the unit (RE gap list C6).
+static uint64_t frameEditForbidden(uint8_t gi, bool standalone)
+{
+    if (gi == FE_GEN_LANDROVER_GEN4 && !standalone)
+    {
+        return (1ULL << 23);
+    }
+    return 0;
 }
 
 // V11.00.14 (2026-11-27): one rule for every generation - a lock-critical block saved OFF let the car's own
@@ -973,6 +996,18 @@ bool frameEditKeepRequired()
         if ((frameEditMaskSA[gi] & saNeeded) != saNeeded)
         {
             frameEditMaskSA[gi] |= saNeeded;
+            changed = true;
+        }
+        const uint64_t oemBanned = frameEditForbidden(gi, false);
+        const uint64_t saBanned = frameEditForbidden(gi, true);
+        if (frameEditMask[gi] & oemBanned)
+        {
+            frameEditMask[gi] &= ~oemBanned;
+            changed = true;
+        }
+        if (frameEditMaskSA[gi] & saBanned)
+        {
+            frameEditMaskSA[gi] &= ~saBanned;
             changed = true;
         }
     }

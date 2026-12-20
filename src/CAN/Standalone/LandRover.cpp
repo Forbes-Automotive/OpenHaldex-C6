@@ -112,14 +112,14 @@ void LandRover_frames20()
   }
   else
   {
-    d[0] = 0x04; // [KM -] [REA #20: FL2 b0 bits 2-3 quality (sig 0x31) != 0; b0[1:0]:b1 (sig 0x13) read by nothing; EVQ b0 bit 0 (sig 0x18) role INF -> 0]
+    d[0] = 0x0C; // V12.00.5: was 0x04 - FL2 wheel quality, else fault level 2 + substituted values [RE ch27/28 §4.2 V12.00.5] [KM -] [REA #20: FL2 b0 bits 2-3 quality (sig 0x31) != 0; b0[1:0]:b1 (sig 0x13) read by nothing; EVQ b0 bit 0 (sig 0x18) role INF -> 0]
     d[1] = 0x00; // set below [KM -] [REA E6: EVQ b1 bits 2-4 request field; b1 bit 7 (sig 0x2F) role INF -> 0; FL2: not read]
-    d[2] = 0x40; // [KM -] [REA #20: FL2 b2 bits 6-7 quality (sig 0x2F) != 0; bits 4-5 (sig 0x14) read by nothing; EVQ: not read]
+    d[2] = 0xC0; // V12.00.5: was 0x40 [RE ch27/28 §4.2 V12.00.5] [KM -] [REA #20: FL2 b2 bits 6-7 quality (sig 0x2F) != 0; bits 4-5 (sig 0x14) read by nothing; EVQ: not read]
     d[3] = 0x00; // [KM -] [REA E5: EVQ wheel speed A b3[6:0] = 0 (standstill); FL2: not read]
     d[4] = 0x00; // [KM -] [REA #19: FL2 wheel speed 2 b4[6:0]; EVQ speed A low byte = 0]
     d[5] = 0x00; // [KM -] [REA #19: FL2 speed 2 low byte; EVQ speed B b5[6:0] = 0]
     d[6] = 0x00; // [KM -] [REA #19: FL2 wheel speed 1 b6[6:0]; EVQ speed B low byte = 0]
-    d[7] = 0x09; // [KM -] [REA E9: EVQ b7 bits 3-4 / 0-1 quality != 0; CONFLICT: FL2 speed 1 low byte -> 9 = ~0.09 km/h, the others 0]
+    d[7] = 0x1B; // V12.00.5: was 0x09 - Evoque qualities 0x33 / 0x35 == 3 (else fault level 3); FL2 wheel 1 reads 0.27 km/h, harmless [RE ch27/28 §4.2 V12.00.5]
   }
   if (!carRelease && (!car2B5 || lrFeedbackLayout != LR_LAYOUT_FL2)) // FL2: the car's 0x2B5 untouched (#4)
   {
@@ -137,7 +137,7 @@ void LandRover_frames20()
   {
     d[0] = 0x00; // set below
     d[1] = 0x00; // [KM -] [REA: not read by either (EVQ b1 bit 6 = an update bit, never read - #41)]
-    d[2] = 0x20; // [KM -] [REA #20: FL2 b2 bits 5-6 quality (sig 0x33) != 0; EVQ: not read]
+    d[2] = 0x60; // V12.00.5: was 0x20 - FL2 wheel 3/4 quality [RE ch27/28 §4.2 V12.00.5]
     d[3] = 0x00; // [KM -] [REA: not read]
     d[4] = 0x00; // [KM -] [REA #19 / E5: FL2 wheel speed 4 b4[6:0] = 0; CONFLICT: EVQ b4[1:0]:b5 dynamics (FL2 0x155 b2:b3 role) raw 0 = its minimum - [GUESS - bench] (its zero ~0x200 would read as 5 km/h on FL2 wheel 4)]
     d[5] = 0x00; // [KM -] [REA #19: FL2 speed 4 low byte; EVQ dynamics low byte]
@@ -155,7 +155,9 @@ void LandRover_frames20()
   // Engine rpm: standalone 800 while lock is asked for, 0 otherwise; OEM (block turned on by hand) the car's,
   // raised to 800 while lock is asked for (2026-11-27: engine off = rpm 0 = below the ~401 rpm enable, no lock,
   // Learn included). With the blocks off (default) CAN/Chassis.cpp applyOemRpmSubstitute() does the same on the car's frame.
-  uint16_t rpm = isStandalone ? (lockAsked ? LR_RPM_RUNNING : 0) : receivedVehicleRpm;
+  // V12.00.5 (RE ch27 §0.4 / ch28 §4.3): standalone keeps 800 rpm at 0 % too - T = 0 still opens the clutch, and
+  // engagement drops from 1.6 s (rpm ramp from 0) to 20 ms.
+  uint16_t rpm = isStandalone ? LR_RPM_RUNNING : receivedVehicleRpm;
   if (!isStandalone && lockAsked && rpm < LR_RPM_RUNNING)
   {
     rpm = LR_RPM_RUNNING;
@@ -188,7 +190,7 @@ void LandRover_frames20()
   d[1] = 0x00;                              // [KM -] [REA #26: b1 = factor for the 'E'-variant torque path (x 0x143 term = 0)]
   d[2] = 0x00;                              // [KM -] [REA #25: pedal b2[1:0]:b3, 0.1 %/bit -> F157D = 0]
   d[3] = 0x00;                              // [KM -] [REA #25: pedal low byte]
-  d[4] = 0x47;                              // [KM -] [REA #26: b4 bits 6-7 quality = 1 != 0; bits 4-5 DID only (#40) = 0; #23: torque b4[3:0] = 7]
+  d[4] = 0xF7;                              // V12.00.5: was 0x47 - FL2 sig 0x02 quality; torque b4[3:0] = 7 kept [RE ch27/28 §4.2 V12.00.5]
   d[5] = 0xFF;                              // [KM -] [REA #23: torque 0x7FF = 0 Nm -> F1592]
   d[6] = 0x20;                              // [KM -] [REA #26: b6 bits 5-6 quality = 1 != 0]
   d[7] = 0x00;                              // [KM -] [REA: not read]
@@ -210,7 +212,7 @@ void LandRover_frames20()
   d[0] = 0x00;                              // [KM -] [REA: not read]
   d[1] = 0x00;                              // [KM -] [REA: not read]
   d[2] = 0x02;                              // [KM -] [REA #26: FL2 b2[1:0]:b3 = 0x200 -> (raw - 512) = 0; EVQ: not read]
-  d[3] = 0x00;                              // [KM -] [REA E5: EVQ b3 bit 7 = 0 = inhibit F158E clear (REQUIRED for the base demand), b3 bits 2-3 = 0, b3[1:0]:b4 = 0 -> F157C 0]
+  d[3] = 0x0C;                              // V12.00.5: was 0x00 - Evoque sig 0x09 quality (bits 2-3); bit 7 stays 0 = inhibit clear (REQUIRED) [RE ch27/28 §4.2 V12.00.5]
   d[4] = 0x00;                              // [KM -] [REA E5: EVQ b4 = low byte of the 0x315-role field]
   d[5] = 0x00;                              // [KM -] [REA: not read]
   d[6] = 0x00;                              // [KM -] [REA: not read]
@@ -223,7 +225,7 @@ void LandRover_frames20()
   d[2] = 0x00;                              // [KM -] [REA: EVQ low byte of the b1[1:0]:b2 field]
   d[3] = 0x00;                              // [KM -] [REA E5: EVQ b3 bit 7 F158F = 0; wheel speed 3 b3[6:0] = 0]
   d[4] = 0x00;                              // [KM -] [REA E5: EVQ speed 3 low byte]
-  d[5] = 0x09;                              // [KM -] [REA E9: EVQ b5 bits 0-1 / 3-4 quality != 0; bits 5-6 (sig 0x16) role INF -> 0]
+  d[5] = 0x7B;                              // V12.00.5: was 0x09 - Evoque qualities 0x37 / 0x39 / 0x16 [RE ch27/28 §4.2 V12.00.5]
   d[6] = 0x00;                              // [KM -] [REA E5: EVQ wheel speed 4 b6[6:0] = 0]
   d[7] = 0x00;                              // [KM -] [REA E5: EVQ speed 4 low byte]
   lrSend(LR_150_ID, d);
@@ -235,13 +237,13 @@ void LandRover_frames20()
   d[3] = 0x00;                              // [KM -] [REA: low byte of 0x200]
   d[4] = 0x00;                              // [KM -] [REA #40: b4[3:0]:b5 (sig 0x38) DID only]
   d[5] = 0x00;                              // [KM -] [REA #40: DID only]
-  d[6] = 0x57;                              // [KM -] [REA #27: b6 bits 4-5 / 6-7 quality = 1 / 1 != 0; b6[3:0]:b7 -> F15A6 = raw x 10474/15999 - 1340: 0x7FF = 0]
+  d[6] = 0xF7;                              // V12.00.5: was 0x57 - FL2 sigs 0x37 / 0x12 quality; b6[3:0]:b7 = 0x7FF = 0 kept [RE ch27/28 §4.2 V12.00.5]
   d[7] = 0xFF;                              // [KM -] [REA #27: low byte of 0x7FF]
   lrSend(LR_FL2_DYN_ID, d);
 
   // blocks 11 / 12 - power mode, 0x160 (FL2) and 0x101 (EVQ)
   d[0] = 0x00;                              // [KM -] [REA #33: FL2 b0 bit 6 = 0 -> F15A2 = 0 (0x405 temperature table off) [GUESS - bench: what F15A2 drives]; EVQ: not read]
-  d[1] = 0x03;                              // [KM -] [REA #31: b1[1:0] = 3 = power mode valid; #32: FL2 b1 bit 4 = 0 -> F1547 from 0x083 (else -1 = 14400 cap); b1 bits 2-3 nothing]
+  d[1] = 0x0F;                              // V12.00.5: was 0x03 - bits 0-3 = power mode valid (bits 2-3 are read after all); bit 4 stays 0 (else 14400 cap) [RE ch27/28 §4.2 V12.00.5]
   d[2] = 0x00;                              // [KM -] [REA: not read]
   d[3] = 0x00;                              // [KM -] [REA: not read]
   d[4] = 0x00;                              // [KM -] [REA: not read]
@@ -264,7 +266,9 @@ void LandRover_frames20()
 
   // blocks 14 / 15 / 18 / 19 / 20 / 21 - all-zero frames (each zero byte = the safe value, see the comment)
   memset(d, 0, 8);
-  lrSend(LR_FL2_315_ID, d);     // [KM -] [REA #34: b3[1:0]:b4 x 25 -> F157C = 0; b0 bits 5-6 DID only]
+  d[0] = 0x60;                  // V12.00.5: was 0 - FL2 sig 0x09 quality (b0 bits 5-6, not DID-only) [RE ch27/28 §4.2 V12.00.5]
+  lrSend(LR_FL2_315_ID, d);     // [KM -] [REA #34: b3[1:0]:b4 x 25 -> F157C = 0]
+  d[0] = 0x00;
   lrSend(LR_FL2_INHIBIT_ID, d); // [KM -] [REA #35: b7 bit 3 = 0 -> F158E = 0 - REQUIRED: set = no base demand + monitors held]
   lrSend(LR_EVQ_34F_ID, d);     // [KM -] [REA E5: b7 bits 1-3 mode request = 0]
   lrSend(LR_EVQ_369_ID, d);     // [KM -] [REA E6/E7: b5[3:0] = 0 - NOT 6 / 10 (ramp request that beats the lock request), 0xC, 3; b0 bit 6 = 0]
@@ -277,6 +281,7 @@ void LandRover_frames20()
   lrSend(LR_FL2_39B_ID, d);
   memset(d, 0, 8);
   d[1] = 0x00;                  // [KM -] [REA #37: FL2 b1 bit 7 = 0 (F15A3, no mode 4), b1 bits 3-5 = 0 (mode request)]
+  d[2] = 0x30;                  // V12.00.5: Evoque sig 0x1F quality [RE ch27/28 §4.2 V12.00.5]
   d[5] = 0x00;                  // [KM -] [REA E5: EVQ b5:b6 = FL2 0x39B role -> 1 as above [GUESS - bench]; EVQ b4 bit 5 / b2 bits 4-5 role INF -> 0]
   d[6] = 0x01;
   lrSend(LR_3EE_ID, d);
@@ -289,7 +294,17 @@ void LandRover_frames20()
     d[0] = LR_400_PAGES[lrPage & 0x03]; // [KM -] [REA #42: b0 = mux page 1 / 2 / 9 / 0x13 -> FUN_02f53c..; page content not traced - zeros [GUESS - bench]]
     lrSend(LR_CCF_400_ID, d);
     memset(d, 0, 8);
-    if (lrPage & 0x01)
+    // V12.00.5 (RE ch27 §2.1 / ch28 §4.1): page 1 is MANDATORY - without it the FL2 opens for good 4.5 s after
+    // power-up and the Evoque ~7 s, with no DTC. Rotation 1 / 2 / 5; page 1 alternates b6:b7 = 0x05E3 (FL2, cal 0x5ABA)
+    // and 0x6120 (Evoque, cal 0x5B56) - each unit ignores the other's value and latches on its own.
+    const uint8_t ccfStep = (uint8_t)(lrPage % 6);
+    if (ccfStep == 0 || ccfStep == 3)
+    {
+      d[0] = 0x01;                                // page 1
+      d[6] = (ccfStep == 0) ? 0x05 : 0x61;        // FL2 0x05E3 / Evoque 0x6120
+      d[7] = (ccfStep == 0) ? 0xE3 : 0x20;
+    }
+    else if (ccfStep == 2 || ccfStep == 5)
     {
       d[0] = 0x05;              // [KM -] [REA #38: page 5]
       d[6] = 0x08;              // [KM -] [REA #38: b6:b7 big-endian -> F1582 = (v x 1024 + 3141) / 6283: 0x08C6 = 2246 -> 366 = the unit's own default radius]
@@ -302,6 +317,6 @@ void LandRover_frames20()
       // b4 x 1000 / 4 -> FUN_02f536 (#39): 0 [GUESS - bench: content not traced]
     }
     lrSend(LR_CCF_405_ID, d);
-    lrPage++;
+    lrPage = (uint8_t)((lrPage + 1) % 12); // 12 = common multiple of the 0x400 (4) and 0x405 (6) rotations
   }
 }

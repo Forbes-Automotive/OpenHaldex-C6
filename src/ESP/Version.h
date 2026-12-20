@@ -2,7 +2,7 @@
 #include "ESP/Defs.h"
 
 // Current firmware version
-#define FW_VERSION "12.00.3" // also bump data/version.json ("fs")
+#define FW_VERSION "12.00.5" // also bump data/version.json ("fs")
 
 // Hardware (PCB) version shown in System Info. One board so far; when a second
 // one exists, readBoardRev() (OpenHaldexC6_defs.h, not written yet) picks it.
@@ -1311,6 +1311,61 @@ V12.00.3 - (2026-12-18, BETA, not tested in a car yet) Magna identification + ca
           CAN/MagnaStub.cpp stands in, generations 60 / 61 are refused and the web page hides them
           (/api/settings magnaBuilt).
         - Web cache key 20261218a.
+
+V12.00.4 - (2026-12-19, BETA, not tested in a car yet) Volvo DEM status bits decoded from the units' own code.
+        Basis: RE ch21 - the 2005 DEM (30759349 AA), the unit-5 DEM (30783131) and the S60R DEM run in an
+        emulator with their real EEPROMs against every recording of Adam's / Simon's V50 (b4, b5 and b6 bits 2-7
+        match 100 % of the frames).
+        - Volvo P1 (0x1960000A byte 5): bits 0-1 = clutch-authority status (2 = none / engine off), bits 2-3 = the
+          unit's own sensor monitors (3 = clear), bits 4-5 = fault memory (bit 0 = a code is stored: 0x3C).
+          Health bits now shown: coupling open (status 2), monitor-14 fault (status 3), sensor monitor not clear,
+          fault stored. The pressure value is measured pressure above the ~4 bar prefill (540 = sensor ceiling).
+        - Volvo P2 facelift (0x1020000A byte 7): bit 0 = fault stored now shown; bits 2-3 described as the unit's own
+          monitors (S60R: oil-temperature sensor range / monitor 5), not a missing CAN frame.
+        - Volvo P2 pre-facelift (gen 21, 0x0120000A): decoded from the unit-5 binary for the first time - byte 6 =
+          measured clutch pressure 0..135 (was read 0..255), byte 7 = status bits as the facelift units; health bits
+          supported. CANID.h gen-21 comments now carry the unit's own message table (engine torque in 0x0042401E
+          b2[1:0]:b3, engine speed in 0x0062401E b6[4:0]:b7, wheels / qualifiers in 0x00C24000, NM heartbeat 0x0107).
+        - Volvo P2 pre-facelift standalone: proportional lever. 0 % = engine speed 0 (no authority); 1-99 % = 2000 rpm
+          and engine torque raw 1020 -> 540; 100 % = raw 480. Wheels sent equal (0x0100) with qualifiers 3 - the old
+          front-0 / rear-0x142 pattern froze the unit's reference whatever the torque. Emulated on the unit-5 program
+          (own config + EEPROM): valve 0 / 750 / 937 / 1068 / 1164 / 1196 / 1212 / 1221 / 1442 mA at
+          0 / 1 / 10 / 25 / 50 / 75 / 90 / 99 / 100 %, no monitor faults. Lock in the car follows the hydraulics.
+
+V12.00.5 - (2026-12-20, BETA, not tested in a car yet) RE cross-check fixes: Kuga 9V4N, Learn when parked, LR / SPC
+        standalone frames, required blocks, 0AY steering, Gen 21 lever setting, 7H0 diagnostics. Includes V12.00.4 above
+        (held on its branch until now).
+        Snapshot before: OpenHaldex-C6_fw12.00.3_pre-kuga9v4n-lr-spc-learn.zip.
+        - Ford Kuga: new setting "9V4N unit" (Settings, gen 45 only; default off = 8V41). A 9V4N gets its own
+          lock table (C 35..2000 linear, request torque 300 Nm - our 8V41 table opened a 9V4N fully above 71 %)
+          and its own 0x260 full scale (2000). Live Diagnostics' unit ID warns when the tick doesn't match the
+          unit. Re-run Learn after changing it.
+        - Learn (short and long) ignores Follow Brake / Follow Handbrake: a car parked on the handbrake now locks
+          for the sweep. In OEM the car's brake / handbrake bits are cleared while Learn runs.
+        - Land Rover FL2 / Evoque standalone: 0x405 now rotates CCF pages 1 / 2 / 5 - page 1 (b6:b7 0x05E3 FL2 /
+          0x6120 Evoque, alternating) is mandatory, without it the unit opened for good after 4.5 s / ~7 s with no
+          DTC. Signal-quality fields set valid on 0x2B5 / 0x250 / 0x115-125 / 0x143 / 0x150 / 0x155 / 0x101-160 /
+          0x315 / 0x3EE. rpm stays 800 at 0 % (engages in 20 ms instead of 1.6 s).
+        - Volvo SPC (gen 53) standalone: 0x501 carries the partial-network bits (b1 0x40, b3 0x38 - without them the
+          unit stopped talking 450 ms after wake); wheel speeds 0x086 / 0x071 with update bits and valid qualifiers
+          (required for lock); 0x076 / 0x081 / 0x131 / 0x155 / 0x158 / 0x161 / 0x165 / 0x171 / 0x211 update bits +
+          valid qualifiers, 0x066 b6.0, 0x200 b6[7:5] = 1 (fault-free unit). 0x041 is a direct set-point, not a
+          ceiling (comments). 0x126 status 1 at 0 % is standby, no longer reported as torque withheld.
+        - Required blocks: Gen1 Kombi_1; Gen2 Kombi_1 (OEM default now 0x1C7D) - with the car's Kombi_1 a handbrake
+          pull opened the clutch whatever Follow Handbrake said; Gen4 standalone Bremse_3 (no wheel speeds = lock 0);
+          Land Rover standalone 0x405. Land Rover OEM: 0x405 can no longer be made ours (the car's pages must pass).
+        - Steering curve: no generation list any more - it applies whenever fresh steering data with a confirmed
+          scale is decoded (Gen5 0AY was left out before). The Volvo P1 / P3 angles (estimated scales) stay display
+          only until checked on a car.
+        - Gen2 7H0 diagnostics: the 7H0 never answers the standard 7-byte TP2.0 setup, so fault codes, live data and
+          the level-3 login all failed on it (the 1K0 was fine). It now gets its own short channel: 0x200 "0A C0 40"
+          -> 0x20A "00 D0 AA" (tester 0x740, unit 0x7AA), init A2 / 70, and KWP wrapped as K-line messages
+          [80|n][1C][F1][data][sum] with no length prefix. A known 7H0 (0x2C0 DLC 8) goes straight to it; an unknown
+          Gen2 unit tries the standard setup first. Emulated on the 7H0 image incl. the login - not yet on a unit.
+        - Volvo P2 pre-facelift (gen 21) setting "Positive torque lever" (standalone, default off): the unit reads the
+          engine torque field as SIGNED, so the default sweep (raw 1020 -> 540) is negative torque. On = raw 5 -> 480
+          (positive, rising with the lock). Which one the car follows needs a car test.
+        - Web cache key 20261220b.
 */
 
 

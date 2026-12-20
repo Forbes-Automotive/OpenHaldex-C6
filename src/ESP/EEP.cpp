@@ -160,6 +160,8 @@ void readEEP() // function to read stored preferences into runtime variables
     pref.putBool("invertBrake", invertBrake);                  // save invert brake
     pref.putBool("invertHandbrake", invertHandbrake);          // save invert handbrake
     pref.putBool("followABS", followABS);                      // save follow ABS
+    pref.putBool("kuga9V4N", kugaVariant9V4N);                 // save Kuga unit = 9V4N (V12.00.5)
+    pref.putBool("v21PosTq", volvoP2G2PositiveTorque);         // save gen 21 positive torque lever (V12.00.5)
     pref.putBool("tcForceMode", tcForceMode);                  // save tc force mode
     pref.putBool("extBtnForceMode", extBtnForceMode);          // save ext button force mode
     pref.putBool("hazardForceMode", hazardForceMode);          // save hazard force mode
@@ -244,6 +246,8 @@ void readEEP() // function to read stored preferences into runtime variables
     invertBrake = pref.getBool("invertBrake", false);                       // load invert brake
     invertHandbrake = pref.getBool("invertHandbrake", false);               // load invert handbrake
     followABS = pref.getBool("followABS", true);                            // load follow ABS (default on - the Haldex's own safety)
+    volvoP2G2PositiveTorque = pref.getBool("v21PosTq", false);             // load gen 21 positive torque lever (V12.00.5; default off)
+    kugaVariant9V4N = pref.getBool("kuga9V4N", false);                     // load Kuga unit = 9V4N (V12.00.5; default 8V41)
     // 2026-12-08: the five Volvo P1 settings (p1Source, p1SpeedKmh, p1Gear, p1TorqueFull, p1SlipKmh) were removed
     tcForceMode = pref.getBool("tcForceMode", false);                       // load tc force mode
     extBtnForceMode = pref.getBool("extBtnForceMode", false);               // load ext button force mode
@@ -611,6 +615,8 @@ void writeEEP(void *arg) // task function to periodically write preferences
     pref.putBool("invertBrake", invertBrake);                  // write invert brake
     pref.putBool("invertHandbrake", invertHandbrake);          // write invert handbrake
     pref.putBool("followABS", followABS);                      // write follow ABS
+    pref.putBool("kuga9V4N", kugaVariant9V4N);                 // write Kuga unit = 9V4N (V12.00.5)
+    pref.putBool("v21PosTq", volvoP2G2PositiveTorque);         // write gen 21 positive torque lever (V12.00.5)
     pref.putBool("tcForceMode", tcForceMode);                  // write tc force mode
     pref.putBool("extBtnForceMode", extBtnForceMode);          // write ext button force mode
     pref.putBool("hazardForceMode", hazardForceMode);          // write hazard force mode

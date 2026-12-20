@@ -452,6 +452,15 @@ extern volatile uint8_t gen2UnitType; // 0 = not known yet, 1 = 7H0 (its 0x2C0 i
                                    // 2026-11-21), not a reachable demand.
 #define KUGA_REQUEST_OPEN 8        // REA (audit_ford_kuga): C >= 8 already asks for pressure; C < 8 = no demand. 1 % = C 13 is a real lock [#53; not used in code]
 #define KUGA_FEEDBACK_ZERO 0             // trackF: 0 at zero measured torque (the old 0x0E3 was a stuck-sensor artefact) [REA #13: 2 once latched - reads 0 %]
+// V12.00.5 (2026-12-20, RE ch26): the 9V4N range-checks 0x205 torque - above raw 1000 (488 Nm) it substitutes 0 Nm,
+// enters mode 6 and OPENS the clutch (no DTC). With pedal 0x50 its own demand is already at maximum for any torque
+// 0..488 Nm, so on a 9V4N the ceiling C alone is the lever: torque fixed at 300 Nm, C = round(35 + 19.65 x %),
+// 100 % = C 2000. Its 0x260 feedback is the request (= C or its own demand if lower), full scale 2000.
+// Picked by the "9V4N unit" setting (kugaVariant9V4N) - the firmware can't tell the two apart without diagnostics.
+#define KUGA_9V4N_TORQUE_NM 300     // 0x205 torque while lock is asked for (inside the 488 Nm limit with margin)
+#define KUGA_9V4N_C_ZERO 35         // C at 1 % ~ 35 (lock proper starts at C ~35; C <= 31 gives set-point 0)
+#define KUGA_9V4N_C_FULL 2000       // C at 100 %
+#define KUGA_9V4N_FEEDBACK_FULL 2000 // 0x260 at our 100 % on the 9V4N (request echo)
 #define KUGA_FEEDBACK_FULL 1813 // 0x260 fb at our 100 % (2026-11-27, lockfix_ford_kuga_lever §9): fb = torque from the MEASURED pressure; at the 7000 Nm / 12608 top the unit aims for 645 counts (32 bar) = 1813 at 20 C (1669-1862 over 0-80 C) - MODELLED, provisional: replace with the bench / Learn value at 100 %. Was 1281 (= the old C at 100 %); 2294 is the sensor rail, never reached with real pressure
 
 // ----- Gen4.1 GM FDCM (41) - 0x1CE secondary axle torque request in Nm
@@ -492,7 +501,7 @@ extern volatile uint8_t gen2UnitType; // 0 = not known yet, 1 = 7H0 (its 0x2C0 i
 #define SAAB_93_FEEDBACK_FULL 255  // 11-bit status >> 3 read 0-255 = 0-100 % [no OEM code]
 
 // ----- Volvo P2 pre-facelift (21) - feedback only (request is via the faked inputs)
-#define VOLVO_P2G2_FEEDBACK_FULL 255 // status byte 6 read 0-255 = 0-100 % until a log gives the real scale [no OEM code]
+#define VOLVO_P2G2_FEEDBACK_FULL 135 // byte 6 = measured clutch pressure C01E >> 6, ceiling 135 (8643 >> 6) [REA unit-5 DEM 30783131, RE ch21: emulated sensor sweep]
 
 // ----- Volvo P2 facelift (3)
 #define VOLVO_P2G3_FEEDBACK_FULL 135 // byte 6 value read as 100 % engagement (V11.00.13, was 150) [KM -][REA audit_volvo_c166 #53/#74: byte 6 tops out at 135 = 0x87 (fixed zero 0x30D, 0 below ~0.9 V)]. 2026-11-27: our 100 % now asks for D45E 8811 >= the sensor's 8643 (torque raw 1023, lockfix_volvo_p2_lever §8), so full lock should read 135 = 100 % (MODELLED - if the bench tops out lower, use that value)
@@ -634,6 +643,7 @@ extern float receivedSteeringAngle;
 extern uint32_t receivedSteeringMs;
 // Steering direction sign (true = negative/left, from the LWI_01/LW_1 sign bit) for slip geometry.
 extern bool receivedSteeringNegative;
+extern bool receivedSteeringEstimated; // V12.00.5: the angle's scale / centre is an estimate (Volvo P1 / P3) - display only, the steering curve ignores it
 // Per-corner raw wheel speeds [FL, FR, RL, RR] (ESP_19 units, 0.0075 km/h/bit) + freshness.
 extern uint16_t wheelSpeedRaw[4];
 extern uint32_t lastWheelSpeedResponse;
@@ -665,6 +675,8 @@ extern bool invertBrake;
 extern bool followHandbrake;
 extern bool invertHandbrake;
 extern bool followABS; // setting: open the clutch while the ABS is braking (default on); off = our lock overrules the ABS
+extern bool volvoP2G2PositiveTorque; // setting (V12.00.5): gen 21 standalone lever on POSITIVE engine torque (off = the emulated negative sweep)
+extern bool kugaVariant9V4N; // setting (V12.00.5): the Kuga unit is a 9V4N - torque fixed at 300 Nm, the ceiling C is the lever
 extern bool tcForceMode;
 extern bool asrForceModeFlag;
 extern bool tcForceModeFlag;
@@ -1129,7 +1141,7 @@ enum
     FORD_DIAG_VALVE = 0x10,    // 8V41 0x1945 valve (solenoid) current [REA #46; 9V4N 0x1945 is the same signal, polled as PMEAS]
     FORD_DIAG_PUMP = 0x20,     // 0x1946 pump motor current
 };
-extern uint8_t fordDiagVariant;     // 0 = not identified yet, 1 = 8V41 DID set, 2 = 9V4N DID set
+extern uint8_t fordDiagVariant;     // 0 = not identified yet, 1 = 8V41 DID set, 2 = 9V4N DID set, 3 = neither answered (9V4N set polled)
 extern bool fordDiagConnected;      // the module answered recently
 extern uint8_t fordDiagValid;       // FORD_DIAG_* bits that hold a value
 extern float fordSupplyV;           // V

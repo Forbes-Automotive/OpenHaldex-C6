@@ -15,7 +15,9 @@
 //   0x01E2402C  b0-b7  immobiliser response CEM -> ECM [LOG], not for the Haldex
 //   0x03200002 / 0x03400002  b0-b7  capture replays, meaning unknown
 static const uint8_t VOLVO_P2G2_224024_DATA[8] = {0xE9, 0xC9, 0x00, 0x1F, 0x01, 0xFF, 0x08, 0x00};  // 0x00224024
-static const uint8_t VOLVO_P2G2_C24000_DATA[8] = {0x40, 0x00, 0x00, 0x00, 0xC1, 0x42, 0xC1, 0x42};  // 0x00C24000
+// V12.00.4: all four wheel words equal (0x0100) with qualifiers 3 [REA unit 5 s24/s25/s28/s29, s26/s27]. The old
+// front-0 / rear-0x142 pattern froze the unit's reference at 348 whatever the torque field (RE ch21 lever sweep).
+static const uint8_t VOLVO_P2G2_C24000_DATA[8] = {0xC1, 0x00, 0xC1, 0x00, 0xC1, 0x00, 0xC1, 0x00};  // 0x00C24000
 static const uint8_t VOLVO_P2G2_1E2402C_DATA[8] = {0xC4, 0xF9, 0x20, 0xC6, 0x44, 0xF6, 0xAE, 0x4D}; // 0x01E2402C
 static const uint8_t VOLVO_P2G2_3200002_DATA[8] = {0x04, 0xC3, 0x62, 0xAE, 0x01, 0xF4, 0x01, 0xF4}; // 0x03200002
 static const uint8_t VOLVO_P2G2_3400002_DATA[8] = {0x01, 0x00, 0x10, 0x01, 0x00, 0x00, 0x00, 0x00}; // 0x03400002
@@ -29,44 +31,59 @@ void VolvoP2Gen2_frames10()
 {
   uint8_t data[8];
 
-  // lock request: 0 = no lock, 0xF4 = the strongest value seen (100 %)
-  const uint8_t lockByte = getLockTargetAdjustedValue(0xF4, false);
-  const bool isLockActive = (lockByte > 0);
+  // V12.00.4 lever (RE ch21, unit-5 DEM 30783131 run in an emulator with its own config + EEPROM):
+  //   engine speed 0x0062401E b6[4:0]:b7 is the ready gate (authority ramps up above ~401 rpm, down below ~200);
+  //   engine torque 0x0042401E b2[1:0]:b3 = a SIGNED 10-bit field in the unit's program (signal type C9): raw
+  //   0..511 = positive, 512..1023 = negative (raw - 1024). It sets the unit's reference with the wheels equal:
+  //   raw 1020 -> valve 750 mA ... raw 540 -> 1222 mA, any raw below 512 -> 1442 mA (its ceiling).
+  //   Default lever (as emulated): 0 % = 0 rpm (no authority, valve 0); 1-99 % = 2000 rpm and raw 1020 -> 540
+  //   (= small -> large NEGATIVE torque); 100 % = raw 480 (positive). Valve current rises monotonically with the
+  //   target (emulated: 750, 937, 1068, 1164, 1196, 1212, 1221, 1442 mA at 1/10/25/50/75/90/99/100 %).
+  //   V12.00.5 setting "Positive torque lever" (volvoP2G2PositiveTorque): 1-100 % = raw 5 -> 480 (positive torque
+  //   rising with the lock, the reading of the older ch12 standstill lever that was never re-run), 0 % = raw 0.
+  //   Which one the real unit follows is not proven - a car test decides. The lock follows the hydraulics (learn).
+  const uint8_t lockPercent = getLockTargetAdjustedValue(100, false); // 0..100
+  const bool isLockActive = (lockPercent > 0);
+  uint16_t torqueRaw;
+  if (volvoP2G2PositiveTorque)
+  {
+    torqueRaw = !isLockActive ? 0 : (uint16_t)((480U * (lockPercent > 100 ? 100 : lockPercent) + 50U) / 100U);
+    if (isLockActive && torqueRaw < 5)
+    {
+      torqueRaw = 5; // 1 % still asks for a little positive torque
+    }
+  }
+  else
+  {
+    torqueRaw = !isLockActive ? 512 : (lockPercent >= 100 ? 480 : (uint16_t)(1020 - (480U * lockPercent) / 100U));
+  }
+  const uint16_t engineRpm = isLockActive ? 2000 : 0;
 
   sendVolvoSaabFrame(VOLVO_P2G2_224024_ID, true, VOLVO_P2G2_224024_DATA);
 
-  // 0x0042401E - engine rpm (2003 car log: b2[4:0]:b3 = rpm). Every byte: [KM -][REA none - no gen-21 dump]
-  // 2026-11-27 (lockfix_volvo_p2_lever §7, UNVERIFIABLE): this used to carry the lock % in the rpm field = 2-244 rpm at
-  // 1-94 %, under the ready gate of both relatives (S60R DEM ~401 on / ~200 off from its code, P3 ~300 measured) - so
-  // very likely no lock below 95 %. Now rpm is a gate like on gen 3 / 43: 0 at 0 %, a steady 2000 when lock is asked
-  // for. Which field is the gen-21 LEVER is not known without a unit on the bench (§10) - until then lock on gen 21
-  // is expected to be on / off.
+  // 0x0042401E [REA unit 5]: b0[7:6] 2-bit rolling counter (as the car), b2[1:0]:b3 = engine torque (s09),
+  // b4[1:0]:b5 = pedal (s01, not on the lock path), b6 bit 6 = brake switch (s03) = 0
   static uint8_t volvoP2G2Counter = 0;
-  data[0] = (uint8_t)((0xC4 & 0x3F) | (volvoP2G2Counter << 6)); // bits 7-6 = 2-bit rolling counter, as the 2003 car [LOG]; the S60R drops a repeated counter on 0x0042406C (#47) - family risk
+  data[0] = (uint8_t)((0xC4 & 0x3F) | (volvoP2G2Counter << 6));
   volvoP2G2Counter = (volvoP2G2Counter + 1) & 0x03;
-  data[1] = 0x00; // static [meaning unknown]
-  data[2] = isLockActive ? 0x27 : 0x20; // b2[4:0] = rpm bits 12-8 (bit 5 kept as the log's 0x20) [LOG]
-  data[3] = isLockActive ? 0xD0 : 0x00; // rpm bits 7-0: 0x07D0 = 2000 rpm while lock is asked for, 0 at 0 % [LOG]
-  data[4] = 0x45;     // static [meaning unknown]
-  data[5] = 0xF4;     // static [meaning unknown]
-  data[6] = 0xAE;     // static [meaning unknown]
-  data[7] = 0x4C;     // static [meaning unknown]
+  data[1] = 0x00;
+  data[2] = (uint8_t)(0x20 | ((torqueRaw >> 8) & 0x03)); // b2[1:0] = torque bits 9-8 (bit 5 kept as the log's 0x20)
+  data[3] = (uint8_t)(torqueRaw & 0xFF);                // torque bits 7-0
+  data[4] = 0x45;     // static (pedal bits 9-8 = 1, b4 bits 2-5 = s10)
+  data[5] = 0xF4;     // static (pedal bits 7-0)
+  data[6] = 0xAE;     // static (bit 6 = brake switch: 0)
+  data[7] = 0x4C;     // static
   sendVolvoSaabFrame(VOLVO_P2G2_LOCK_ID, true, data);
 
-  // 0x0062401E - "lock active" flags in bytes 6-7. Every byte: [KM -][REA none]; [LOG] layout does NOT match gen 3's
-  data[0] = 0xC0; // static [meaning unknown]
-  data[1] = 0x00; // static [meaning unknown]
-  data[2] = 0xD8; // static [meaning unknown]
-  data[3] = 0x00; // static [meaning unknown]
-  data[4] = 0x68; // static [meaning unknown]
-  data[5] = 0x11; // static [meaning unknown]
-  data[6] = 0x60; // 0x60 idle, 0x67 lock active [LOG: 67 D0 = a 13-bit 2000, like gen 3's old rpm trick - meaning here unknown]
-  data[7] = 0x00; // 0x00 idle, 0xD0 lock active [as byte 6]
-  if (isLockActive)
-  {
-    data[6] = 0x67;
-    data[7] = 0xD0;
-  }
+  // 0x0062401E [REA unit 5 s07]: b6[4:0]:b7 = engine speed, 13-bit, 1 rpm - the ready gate
+  data[0] = 0xC0; // static
+  data[1] = 0x00; // static
+  data[2] = 0xD8; // static (b2 bits 3-4 = s08)
+  data[3] = 0x00; // static
+  data[4] = 0x68; // static (b4 bits 3-4 = s04)
+  data[5] = 0x11; // static
+  data[6] = (uint8_t)(0x60 | ((engineRpm >> 8) & 0x1F)); // 60 00 = 0 rpm, 67 D0 = 2000 rpm
+  data[7] = (uint8_t)(engineRpm & 0xFF);
   sendVolvoSaabFrame(VOLVO_P2G2_ACTIVE_ID, true, data);
 
   sendVolvoSaabFrame(VOLVO_P2G2_C24000_ID, true, VOLVO_P2G2_C24000_DATA);
@@ -1105,17 +1122,16 @@ static const uint8_t VOLVO_SPC_ZERO_DATA[8] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x0
 // Haldex replies on VOLVO_SPC_HALDEX_ID (0x126), decoded in parseCANHdx.
 //
 // The lock request: 0x041 bytes 6-7, signed 16-bit, high byte first, taken only with byte 5 bit 2 (update
-// bit) set. V11.00.13 (audit_ppc_spc_bmw): it is a CEILING on the unit's own torque demand (only in
-// its system state 3; 0 = no ceiling), proportional below ~3222 counts. Where the unit's own demand
-// comes from (Ram40000D62/D60) is not traced yet, so the ceiling may only reach what that demand asks.
+// bit) set. V12.00.5 (RE ch29 §5.3): below full scale (< 0x0C96) it is a DIRECT torque set-point - the unit
+// switches its own demand off and uses our value; 0x0C96 hands control back to its own strategy (never sent).
+// (The older "ceiling on the unit's own demand" reading was wrong.)
 // 500 kbit/s confirmed (FlexCAN CTRL 0x005A0047). No checksum or counter is checked on anything it receives.
 //
-// What is NOT known yet: the content of the other 23 frames it listens to
-// (ignition / status / variant inputs that gate the strategy - if one is
-// missing or wrong the unit may stay open) and every frame's real send rate.
-// They are sent as all-zero starting values so each byte can be tried live with
-// the serial lab (OVR <id> <byte> <value>); set VOLVO_SPC_SEND_PLACEHOLDERS to 0
-// to send only the lock request and the network frame.
+// V12.00.5 (RE ch29 §6, full-system emulation): the unit range-checks 25 inputs and cuts its own output when
+// one is missing. 0x501 (partial-network bits) + one wheel-speed frame (0x086 or 0x071) are the minimum for the
+// lock; the monitor frames below (update bits + valid qualifiers) are needed for a fault-free unit. They are now
+// always sent with that content. The frames ch29 did not name (0x231 / 0x281 / 0x285 / 0x57E / 0x57F / 0x587)
+// stay all-zero placeholders under VOLVO_SPC_SEND_PLACEHOLDERS.
 // V11 TODO (bench): rates below are guesses (0x0xx 10 ms, 0x1xx/0x2xx 20 ms,
 // 0x5xx 100 ms); confirm content + rates from a log of a car with this unit.
 // No brake / handbrake bit is known in these frames, so none is sent.
@@ -1131,8 +1147,16 @@ static const uint8_t VOLVO_SPC_ZERO_DATA[8] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x0
 static const uint8_t VOLVO_SPC_04A_DATA[8] = {0xE4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}; // pedal: b0.7 update bit, (b0 & 0x7F) << 8 | b1 = 0x6400 -> 200 (>> 7). Must not be 0 - a standstill latch (FUN_0002c572) switches the actuator off once torque is present
 static const uint8_t VOLVO_SPC_050_DATA[8] = {0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x1B, 0x58}; // b4.7 update bit, b6:b7 = 7000 (port 41); equal to 0x200 keeps the cd68 difference term 0
 static const uint8_t VOLVO_SPC_056_DATA[8] = {0x00, 0x0D, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00}; // b4.0 group update bit, b1[3:0] = 13 usage mode "driving" (actuator enable FUN_000214cc). NEVER 0..2 after 13: that shuts the strategy down until power-off
-static const uint8_t VOLVO_SPC_066_DATA[8] = {0x00, 0x00, 0x00, 0x03, 0xE8, 0x00, 0x08, 0x00}; // b6.3 group update bit, (b3 & 0x7F) << 8 | b4 = 1000 rpm (capacity releases above ~802, holds to ~401); b6.0 = 0 keeps FF4 = 0
-static const uint8_t VOLVO_SPC_200_DATA[8] = {0x1B, 0x58, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00}; // b6.4 group update bit, b0:b1 = 7000 drive torque (port 45) -> own demand 21729 at standstill. Keep 6500..12000 (below 6445 the top of the range flattens, above ~12095 an intermediate overflows)
+static const uint8_t VOLVO_SPC_066_DATA[8] = {0x00, 0x00, 0x00, 0x03, 0xE8, 0x00, 0x09, 0x00}; // b6.3 group update bit, (b3 & 0x7F) << 8 | b4 = 1000 rpm (capacity releases above ~802, holds to ~401); V12.00.5: b6.0 = 1 (signal vid 43, event 24 - RE ch29 §6)
+static const uint8_t VOLVO_SPC_200_DATA[8] = {0x1B, 0x58, 0x00, 0x00, 0x00, 0x00, 0x30, 0x00}; // V12.00.5: b6 = 0x30 = b6[7:5] = 1 (vid 49, valid 1..7, event 10 - RE ch29 §6) + b6.4 group update bit, b0:b1 = 7000 drive torque (port 45) -> own demand 21729 at standstill. Keep 6500..12000 (below 6445 the top of the range flattens, above ~12095 an intermediate overflows)
+// V12.00.5 (RE ch29 §6): monitor frames - update bits + valid qualifiers, signal values 0. Needed for a fault-free unit.
+static const uint8_t VOLVO_SPC_131_DATA[8] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00}; // b5.6 update (validity only)
+static const uint8_t VOLVO_SPC_155_DATA[8] = {0x80, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00}; // b0.7 + b2.7 update - event 19
+static const uint8_t VOLVO_SPC_158_DATA[8] = {0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00}; // b2.7 update - event 18
+static const uint8_t VOLVO_SPC_161_DATA[8] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x80, 0x00}; // b6.7 update, b5[1:0] = 3 qualifier of the s16 on b2:b3 - event 20
+static const uint8_t VOLVO_SPC_165_DATA[8] = {0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}; // b0.7 update - event 13
+static const uint8_t VOLVO_SPC_171_DATA[8] = {0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00}; // b3.2 update - event 15
+static const uint8_t VOLVO_SPC_211_DATA[8] = {0x80, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00}; // b0.7 update, b2[7:6] = 1 (valid 1..3), b0:b1 value stays 0 - events 21/22
 static const uint8_t VOLVO_SPC_235_DATA[8] = {0x01, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}; // car configuration page 1, config 4 = "OK" - no update bit, taken every frame. Any OTHER b1 on page 1 (0xFF too) is written to EEPROM as "not configured"; never send page 2
 
 void VolvoSpc_frames10()
@@ -1141,8 +1165,8 @@ void VolvoSpc_frames10()
 
   // lock request 0-100 % (0 while a lock gate holds lock off, the sweep position while Learn runs).
   // The value is a torque CEILING on the unit's own demand: ceiling = floor(v x 1024 / 2639) x 16 (ba34).
-  // 0 (and 1) = system state 3 = clutch OPEN (lockpath_ppc_spc #6 - the old "0 = no ceiling" was wrong while
-  // 0x041 is received); 0 % sends 1, which computes the same. 100 % = 0x0C95 (3221) -> 19984, the highest value
+  // 0 (and 1) = standby (system state 5: clutch open, pump off - RE ch29 §5.4, the normal "off"); 0 % sends 1.
+  // V12.00.5: below 0x0C96 the value is the unit's DIRECT set-point (ch29 §5.3, lever sweep 10/25/50/100 % exact). 100 % = 0x0C95 (3221) -> 19984, the highest value
   // below the ">= full" branch: 0x0C96 (3222) releases the ceiling - never send it.
   const uint8_t lockPercent = lockRequestPercent();
   uint32_t lockRequestValue = ((uint32_t)VOLVO_SPC_REQUEST_FULL * lockPercent + 50) / 100; // round to nearest
@@ -1168,29 +1192,48 @@ void VolvoSpc_frames10()
   sendVolvoSaabFrame(VOLVO_SPC_056_ID, false, VOLVO_SPC_056_DATA); // usage mode 13
   sendVolvoSaabFrame(VOLVO_SPC_066_ID, false, VOLVO_SPC_066_DATA); // 1000 rpm
 
-  if (VOLVO_SPC_SEND_PLACEHOLDERS)
-  {
-    // zero = update bits clear = not taken (init values). 0x076 must never set b1.1; 0x211 b0:b1 must stay 0
-    sendVolvoSaabFrame(VOLVO_SPC_071_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
-    sendVolvoSaabFrame(VOLVO_SPC_076_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
-    sendVolvoSaabFrame(VOLVO_SPC_081_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
-    sendVolvoSaabFrame(VOLVO_SPC_086_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
-  }
+  // V12.00.5 (RE ch29 §6): wheel speeds 0x086 / 0x071 - REQUIRED (one of them) for the lock, events 0-7.
+  // 15-bit speeds [INF 0.01 km/h, max 32000]: A = b0[6:0]:b1, B = b4[7:0]:b5[7:1]; b0.7 = update bit;
+  // b3 = 0x0A = qualifier A (b3[1:0]) and B (b3[3:2]) = 2 (valid 2..3). Which wheels sit in which frame is not
+  // known, so all four get the same value: the car's speed if a speed source exists, else 0 (stationary).
+  const uint16_t spcSpeed = (uint16_t)((uint32_t)receivedVehicleSpeed * 100 > 32000 ? 32000 : (uint32_t)receivedVehicleSpeed * 100);
+  memset(data, 0, 8);
+  data[0] = (uint8_t)(0x80 | ((spcSpeed >> 8) & 0x7F)); // b0.7 update + speed A bits 14-8
+  data[1] = (uint8_t)(spcSpeed & 0xFF);                 // speed A bits 7-0
+  data[3] = 0x0A;                                        // qualifiers A / B = 2
+  data[4] = (uint8_t)((spcSpeed >> 7) & 0xFF);          // speed B bits 14-7 (b4[7:1] = 14-8, b4.0 = 7)
+  data[5] = (uint8_t)((spcSpeed & 0x7F) << 1);          // speed B bits 6-0 in b5[7:1]
+  sendVolvoSaabFrame(VOLVO_SPC_086_ID, false, data);
+  sendVolvoSaabFrame(VOLVO_SPC_071_ID, false, data);    // same layout, the other wheel pair
+
+  // 0x076: b2.7 update, b1[3:2] = 1 (signal 32, valid 1..3), b1.1 = 1 while stationary (standstill offset learning,
+  // ch29 §5.5 - the old "never set b1.1" was wrong) - events 16/17
+  memset(data, 0, 8);
+  data[1] = (uint8_t)(0x04 | (spcSpeed == 0 ? 0x02 : 0x00));
+  data[2] = 0x80;
+  sendVolvoSaabFrame(VOLVO_SPC_076_ID, false, data);
+
+  // 0x081: b7.0 update, b1[3:2] = 3 (qualifier of the signed signal on b2/b3, which stays 0) - event 23
+  memset(data, 0, 8);
+  data[1] = 0x0C;
+  data[7] = 0x01;
+  sendVolvoSaabFrame(VOLVO_SPC_081_ID, false, data);
 }
 
 void VolvoSpc_frames20()
 {
   sendVolvoSaabFrame(VOLVO_SPC_200_ID, false, VOLVO_SPC_200_DATA); // drive torque 7000 - the unit's own demand (lock path)
   sendVolvoSaabFrame(VOLVO_SPC_235_ID, false, VOLVO_SPC_235_DATA); // configuration page 1, config 4 (from boot - checked in the first 1500 cycles)
+  // V12.00.5 monitor frames (RE ch29 §6) - always sent
+  sendVolvoSaabFrame(VOLVO_SPC_131_ID, false, VOLVO_SPC_131_DATA);
+  sendVolvoSaabFrame(VOLVO_SPC_155_ID, false, VOLVO_SPC_155_DATA);
+  sendVolvoSaabFrame(VOLVO_SPC_158_ID, false, VOLVO_SPC_158_DATA);
+  sendVolvoSaabFrame(VOLVO_SPC_161_ID, false, VOLVO_SPC_161_DATA);
+  sendVolvoSaabFrame(VOLVO_SPC_165_ID, false, VOLVO_SPC_165_DATA);
+  sendVolvoSaabFrame(VOLVO_SPC_171_ID, false, VOLVO_SPC_171_DATA);
+  sendVolvoSaabFrame(VOLVO_SPC_211_ID, false, VOLVO_SPC_211_DATA);
   if (VOLVO_SPC_SEND_PLACEHOLDERS)
   {
-    sendVolvoSaabFrame(VOLVO_SPC_131_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
-    sendVolvoSaabFrame(VOLVO_SPC_155_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
-    sendVolvoSaabFrame(VOLVO_SPC_158_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
-    sendVolvoSaabFrame(VOLVO_SPC_161_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
-    sendVolvoSaabFrame(VOLVO_SPC_165_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
-    sendVolvoSaabFrame(VOLVO_SPC_171_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
-    sendVolvoSaabFrame(VOLVO_SPC_211_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
     sendVolvoSaabFrame(VOLVO_SPC_231_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
     sendVolvoSaabFrame(VOLVO_SPC_281_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
     sendVolvoSaabFrame(VOLVO_SPC_285_ID, false, VOLVO_SPC_ZERO_DATA); // starting value, content unknown
@@ -1201,15 +1244,13 @@ void VolvoSpc_frames100()
 {
   uint8_t data[8];
 
-  // 0x501 - network management. The unit's CanNm listens to 0x500-0x53F (its
-  // own frame is 0x51E); any frame in that range keeps its network awake.
-  // Byte layout assumed from the usual AUTOSAR NM frame (byte 0 = sender
-  // node number, byte 1 = control bits). V11 TODO (bench): confirm.
-  // Every byte [KM -][REA #48: 0x500-0x53F accepted by CanIf range + masked MB; CanNm FUN_000328f4 byte layout NOT read]
-  data[0] = 0x01; // sender node number (ours, made up - matches the ID 0x500 + 1)
-  data[1] = 0x00; // control bits: no "repeat message" request
+  // 0x501 - network management. The unit's CanNm listens to 0x500-0x53F (its own frame is 0x51E).
+  // V12.00.5 (RE ch29 §5.1): any NM frame keeps CanNm awake, but the unit runs partial networking - without the
+  // PNI bit and its three PNC requests, ComM times out 450 ms after wake and 0x126 stops. REQUIRED.
+  data[0] = 0x01; // sender node number (ours - matches the ID 0x500 + 1)
+  data[1] = 0x40; // control bit vector: bit 6 = PNI (partial-network information present)
   data[2] = 0x00; // user data
-  data[3] = 0x00; // user data
+  data[3] = 0x38; // PN request bits 3-5 = the unit's three PNCs (its filter mask 0x38)
   data[4] = 0x00; // user data
   data[5] = 0x00; // user data
   data[6] = 0x00; // user data

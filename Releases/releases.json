@@ -3,6 +3,23 @@
   "latest": "11.00.6",
   "releases": [
     {
+      "version": "12.00.5",
+      "channel": "beta",
+      "date": "2026-12-20",
+      "ota": true,
+      "notes": "Beta. Ford Kuga: new \"9V4N unit\" setting (Generation 4 Ford) with its own lock table - a 9V4N no longer opens fully above 71 %; re-run Learn after changing it. Learn (short and long) now locks when the car is parked on the handbrake. Land Rover FL2 / Evoque and Volvo SPC standalone frames completed (the Land Rover's mandatory configuration page, the SPC's network and wheel-speed frames). The handbrake frame can no longer be switched off on Gen1 / Gen2 (a handbrake pull opened the clutch), nor Bremse_3 on Gen4 standalone. The steering curve applies on every generation with a known steering scale (the Gen5 0AY was left out). Gen2 7H0: fault codes, live data and the login now work, over the unit's own short diagnostic channel. Volvo P2 pre-facelift (Gen 21): proportional lever, plus a \"Positive torque lever\" test setting. Volvo P1 / P2: the units' status bits decoded (coupling open, sensor monitors, fault stored). Not yet car-tested. Everything else as 12.00.3.",
+      "firmware": {
+        "path": "V12.00.5/firmware.bin",
+        "size": 1656256,
+        "sha256": "7157021c9a06e49661d54bda50260834a624713657dc34ba3f608e3c1a366dba"
+      },
+      "filesystem": {
+        "path": "V12.00.5/littlefs.bin",
+        "size": 458752,
+        "sha256": "812c83551303579de6c4eba7a0d30aa24fac77996995bac15d9338f89b48030e"
+      }
+    },
+    {
       "version": "12.00.3",
       "channel": "beta",
       "date": "2026-12-18",
