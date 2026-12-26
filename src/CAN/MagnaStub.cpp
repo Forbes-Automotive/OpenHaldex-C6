@@ -10,7 +10,7 @@
 #include "CAN/Diag/DiagShared.h"
 #include "CAN/Diag/UDS.h"
 
-// ---- frames / passthrough (never reached: isSupportedGeneration() refuses 60 / 61) ----
+// ---- frames / passthrough (60 / 61 are refused, but the passthrough hooks still run for every generation) ----
 void magnaInit() {}
 bool magnaTestActive() { return false; }
 void magnaComputeWindows(uint8_t out[4])
@@ -20,7 +20,8 @@ void magnaComputeWindows(uint8_t out[4])
   out[2] = 0;
   out[3] = MAGNA_WINDOW_OPEN;
 }
-bool magnaEditCarLock(twai_message_t &) { return true; } // forward untouched
+// Called for every generation's car frames: false = not ours, carry on to the normal hold-back (true would forward it)
+bool magnaEditCarLock(twai_message_t &) { return false; }
 bool magnaCarFdFrame(CanFdFrame &) { return true; }      // forward untouched
 void Gen6_Magna_frames10() {}
 void Gen6_Magna_frames20() {}
