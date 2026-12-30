@@ -28,6 +28,8 @@ Install is easy with the new harnesses for later PQ & MQB chassis:
 
 **Lift seat -> Plug in -> Drive it**
 
+**Website:** [openhaldex.com](https://openhaldex.com) is the home of the OpenHaldex Haldex controller: [check your car](https://openhaldex.com/compatibility/), [how to install it](https://openhaldex.com/install/), [update the firmware](https://openhaldex.com/updater/), [try the web UI](https://openhaldex.com/experience/) or read the [FAQ](https://openhaldex.com/faq/).
+
 **Installation & Assembly Manual:** [read it on GitHub](docs/INSTALLATION.md) or [download the print-ready PDF](docs/OpenHaldex-C6-Installation-Manual.pdf): pinout, harness and Y-branch wiring, first setup and the DashCAN app.
 
 **Performance doesn't need to be expensive or complicated!**
