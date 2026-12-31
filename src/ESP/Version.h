@@ -2,7 +2,7 @@
 #include "ESP/Defs.h"
 
 // Current firmware version
-#define FW_VERSION "12.00.5" // also bump data/version.json ("fs")
+#define FW_VERSION "12.00.8" // also bump data/version.json ("fs")
 
 // Hardware (PCB) version shown in System Info. One board so far; when a second
 // one exists, readBoardRev() (OpenHaldexC6_defs.h, not written yet) picks it.
@@ -1331,6 +1331,22 @@ V12.00.4 - (2026-12-19, BETA, not tested in a car yet) Volvo DEM status bits dec
           front-0 / rear-0x142 pattern froze the unit's reference whatever the torque. Emulated on the unit-5 program
           (own config + EEPROM): valve 0 / 750 / 937 / 1068 / 1164 / 1196 / 1212 / 1221 / 1442 mA at
           0 / 1 / 10 / 25 / 50 / 75 / 90 / 99 / 100 %, no monitor faults. Lock in the car follows the hydraulics.
+
+V12.00.8 - (2026-12-31, BETA, not tested on hardware yet) 0AY full lock, Long Learn on Gen4 / 0AY, VCDS session.
+        Snapshot before: OpenHaldex-C6_fw12.00.7_pre-0ay-full-lock.zip.
+        - Gen5 0AY: 100 % (50:50 too) sends Bremse_4 0xFE = the unit's whole capacity. It sent 0xFD = 14000, 44-49 % of it,
+          and showed that as 100 %. 1-99 % and the read-back are now % of the capacity, as on Gen4: exact to 44 %, flat
+          to 99 %, full lock at 100 %. 60:40 and 75:25 lock about 2.3x harder than before. From the unit's code
+          (sw7521 / sw7543), not measured on a unit yet.
+        - Long Learn could never pass on Gen4: it refuses a step over 8 % and the unit jumps from 0xFD to full at 100 %.
+          That last step no longer counts on Gen4 / 0AY; 90 % at full lock is still needed.
+        - Gen4 / 0AY with a Learn table: 45-99 % is held at the top proportional request (about 44 % lock, more when warm).
+          The table turned all of those into full lock. Only 100 % (50:50) gives full lock.
+        - New setting "Even Lock Scale" (Settings, Gen4 / 0AY only, default off; evenLockScale): 1-99 % spreads evenly over
+          the range below the jump (up to about 44 % lock) with no flat part, 100 % stays full lock. 60:40 and 75:25 then
+          lock less. The Learn table is not used while it is on. Web cache key 20261231b.
+        - VCDS / ODIS: Live Diagnostics now stays paused for the tool's whole TP2.0 session (0x764 / 0x740), not just 4 s
+          after it connects, and sends nothing on that channel once the tool has it (PQ generations).
 
 V12.00.5 - (2026-12-20, BETA, not tested in a car yet) RE cross-check fixes: Kuga 9V4N, Learn when parked, LR / SPC
         standalone frames, required blocks, 0AY steering, Gen 21 lever setting, 7H0 diagnostics. Includes V12.00.4 above

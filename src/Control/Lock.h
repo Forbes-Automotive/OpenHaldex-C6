@@ -34,8 +34,9 @@ uint8_t getLockTargetAdjustedValue(uint8_t value, bool invert);
 
 // Direct-lock request units (V11.00.0) - see Control/Lock.cpp
 uint8_t lockRequestPercent();               // 0-100 % to ask for now (learn sweep, learn table, lock gates applied)
-uint8_t vagLockRequestByte(uint8_t fullSteps, uint8_t fullLockByte); // Bremse_4 byte 0: 0x7F at 0 %, 0x81..0xFC, fullLockByte at 100 %
 uint8_t gen4LockRequestByte();   // Gen4 0BR Bremse_4 byte 0: lock % of the present capacity (0x81..0xFD), 0xFE at 100 % (2026-11-27)
+uint8_t gen51LockRequestByte();  // Gen5 0AY Bremse_4 byte 0: the same scale on GEN51_CAPACITY_UNITS (V12.00.8)
+uint8_t capacityFeedbackPercent(uint8_t raw, uint16_t capacityUnits); // 0x2C0 b1 -> % of the capacity (Gen4, 0AY)
 uint16_t gen4CapacityUnits();    // Gen4 0BR present capacity F1B00 from its oil temperature (0x2C0 b4), MODELLED
 
 // Brake / handbrake / ABS for the Haldex (V11.00.0)
@@ -154,7 +155,7 @@ void setupSerialLab();
 // missing. See longLearnTask() in ESP/Tasks.cpp for the flow.
 // Scores a learn table for "smoothness": the Haldex may jump on its first
 // engage step (e.g. 0 -> 30 %) but after that must climb without steps larger
-// than LL_STEP_MAX and reach LL_REACH_MIN by CF 100.
+// than LL_STEP_MAX and reach LL_REACH_MIN by CF 100. Gen4 / 0AY: the last step, into 100 %, is not counted.
 struct LearnScore
 {
     uint8_t reach;      // engagement at CF 100
@@ -166,6 +167,7 @@ struct LearnScore
 };
 #define LL_REACH_MIN 90     // % engagement at CF 100 that counts as "full lock" (all ours must reach it; a swap below it = keep ours)
 #define LL_STEP_MAX 8       // largest tolerated single-step rise after engage
+#define LL_TOP_STEP_MIN 35   // Gen4 / 0AY: at 99 % the sweep must read at least this (0xFD reads 44-63 %) for the jump to 100 % to be accepted
 #define LL_ENGAGE_MAX_CF 60 // must have started engaging by this CF
 #define LL_BPK_STEP_NM 40   // 0CQ retry: torque-ceiling walk step (units differ in the ceiling they need)
 #define LL_BPK_MAX_NM 500   // 0CQ retry: highest ceiling the walk tries

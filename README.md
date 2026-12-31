@@ -312,7 +312,7 @@ On the bench the module sends every frame the Haldex needs and it reaches full l
 
 "**Ours**" means OpenHaldex sends its own whole frame for that CAN ID (exactly what the bench sends) and the car's copy is held back. "**The car's**" means the car's own frame goes through untouched - or nothing, if the car doesn't send that ID.
 
-1. **All ours** - every block ours and every car ID held back from the Haldex: the bench bus, in the car. A full 0-100 % sweep must reach **full lock (90 % or more) smoothly**. If not, it retries. On the 0CQ that means **Fix Hunting** on and, if it is still short on level, the torque ceiling (**Lock Calibration**) walked up in 40 Nm steps to the lowest value that reaches full lock - units differ in the ceiling they need; whatever works is kept. Other generations sweep once more. Still not: the run stops and says so. With the bench bus the unit can't lock, so it isn't a missing frame - check the unit, wiring and hydraulics.
+1. **All ours** - every block ours and every car ID held back from the Haldex: the bench bus, in the car. A full 0-100 % sweep must reach **full lock (90 % or more) smoothly**. (Gen4 and Gen5 0AY go from about half straight to full lock at 100 %; that last step is normal for these units and isn't counted.) If not, it retries. On the 0CQ that means **Fix Hunting** on and, if it is still short on level, the torque ceiling (**Lock Calibration**) walked up in 40 Nm steps to the lowest value that reaches full lock - units differ in the ceiling they need; whatever works is kept. Other generations sweep once more. Still not: the run stops and says so. With the bench bus the unit can't lock, so it isn't a missing frame - check the unit, wiring and hydraulics.
 2. **Quick read** - all ours at **20 / 40 / 70 / 100 %**, the reference in the report.
 3. **Blocks** - each block is swapped to **the car's frame on its own**, read at the same four points (releasing to 0 % before each, since a held lock doesn't re-evaluate cleanly), then put back to ours. Below full lock at 100 % = **KEEP OURS**. Otherwise the car's frame is fine, or - if the car doesn't send it - ours isn't needed, and the block is switched off. The core (lock-control) blocks stay ours unless *Also test the core blocks* is ticked.
 4. **Unknown car IDs** - every car ID OpenHaldex has no block for is let through together. Still full lock = nothing missing. Lower = one of them cuts the lock: half of them are let through, then the other half, keeping the half that cuts it, until a single ID is left (about 7 reads for 80 IDs). That ID is **held back** from the Haldex from then on and the rest re-checked (up to 4 IDs). *Let held-back IDs through* on the card undoes it.
@@ -1040,7 +1040,7 @@ The Volvo AWD module's CAN reply carries the clutch pressure and its fault / lim
 *Dashboard: with Live Diagnostics enabled the standard Haldex Data card is replaced by the **UDS Data (Gen5)** card on Gen5 (left) or the **Live Data (TP2.0)** card on Gen2 / Gen4 (right).*
 
 > [!NOTE]
-> If VCDS or other scan tools will not connect, turn this setting off as it may not cleanly pick up the VCDS request so it does not block the tool.  Excessive CAN traffic can cause spurious dash errors.
+> Live Diagnostics pauses while VCDS or another scan tool is connected and resumes about 4 seconds after it leaves. If a tool still will not connect, turn this setting off.  Excessive CAN traffic can cause spurious dash errors.
 
 ---
 

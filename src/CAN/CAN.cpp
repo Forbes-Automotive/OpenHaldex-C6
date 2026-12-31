@@ -566,6 +566,13 @@ bool externalDiagActive()
   return t != 0 && (millis() - t) < EXTERNAL_DIAG_TIMEOUT_MS;
 }
 
+// True while a connected tool has its own TP2.0 channel to the Haldex. The unit hands every tester the same data ID
+// (0x764), so anything we send then - a late channel close above all - lands in the tool's session.
+bool externalOwnsTp20()
+{
+  return externalTp20Setup && externalDiagActive();
+}
+
 void chsRxCensus(const twai_message_t &m) { rxCensus(chsRxStats, chsRxDroppedIds, CAN_BUS_0, m); }
 void hdxRxCensus(const twai_message_t &m) { rxCensus(hdxRxStats, hdxRxDroppedIds, CAN_BUS_1, m); }
 

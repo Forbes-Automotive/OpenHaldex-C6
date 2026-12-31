@@ -852,16 +852,16 @@ void Gen5_0AY_frames10()
   standaloneTx(frame);
 
   // PQ Bremse_4 (0x2A0, DLC 8) - THE LOCK REQUEST (OEM code: spec_gen5_0ay §2).
-  // Byte 0: 0x7F = clutch open, 0x80 + n = n x 112 torque request, 0xFD = max.
-  // 0xFE = hold (5 ms routine) or capacity 0xCD34 (10 ms copy) on the 0AY - never
-  // used - and 0x00-0x7E / 0xFF are ignored, so 100 % is
-  // 0xFD. vagLockRequestByte() sends 0x7F whenever a lock gate is closed - ABS
+  // Byte 0: 0x7F = clutch open, 0x80 + n = n x 112 torque request up to 0xFD = 14000,
+  // 0xFE = the whole capacity (0xCD34, up to 32000) = our 100 % since V12.00.8.
+  // 0x00-0x7E / 0xFF are ignored.
+  // gen51LockRequestByte() sends 0x7F whenever a lock gate is closed - ABS
   // braking, handbrake (Follow Handbrake), speed / throttle settings - which
   // a valid Bremse_4 needs, because it outranks the unit's own clutch-open.
   // Before V11 this was adj(0x7F) - 0x7F: 100 % gave 0x00 (ignored!).
   frame.identifier = BRAKES4_ID;
   frame.data_length_code = 8;
-  frame.data[0] = vagLockRequestByte(GEN51_REQUEST_FULL, GEN51_REQUEST_FULL_BYTE); // [KM Bremse_4.ABS_Vorgabewert_mitte_Kupplungs (3,-381) Nm/min] [REA audit_gen5_0ay #11/#12: 0x7F open, 0x80-0xFD (b-0x80)x112 capped by 0xCD34, 0xFE hold, else invalid]
+  frame.data[0] = gen51LockRequestByte(); // [KM Bremse_4.ABS_Vorgabewert_mitte_Kupplungs (3,-381) Nm/min] [REA audit_gen5_0ay #11/#12: 0x7F open, 0x80-0xFD (b-0x80)x112 capped by 0xCD34, 0xFE = capacity 0xCD34, else invalid]
   frame.data[1] = 0x00;                 // [KM ABS_Vorgabewert_hinten_Kupplung 0.7874 %] [REA 0AY: not read]
   frame.data[2] = 0x00;                 // [KM b2.0 Einheit_Kupplungssteifigkeit, b2.1-7 Frei_Bremse_4_1] [REA 0AY: b2 bits 0-1 getter (sig 103), no consumer]
   frame.data[3] = 0x00;                 // [KM -] [REA 0AY: not stored (3 bytes)]

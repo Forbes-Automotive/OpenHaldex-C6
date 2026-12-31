@@ -3,6 +3,23 @@
   "latest": "11.00.6",
   "releases": [
     {
+      "version": "12.00.8",
+      "channel": "beta",
+      "date": "2026-12-31",
+      "ota": true,
+      "notes": "Beta, not tested on a car or bench yet. Gen5 0AY: 50:50 / 100 % now asks for full lock (it only asked for about half, and showed it as 100 %); 60:40 and 75:25 lock harder too. Gen4 and 0AY: Long Learn can now pass, and after a Learn anything from 45 to 99 % is held at about 44 % lock instead of jumping to full - 100 % is still full lock. New setting for Gen4 / 0AY, off by default: Even Lock Scale (smooth 1-99 %, up to about 44 % lock). Live Diagnostics stays paused for as long as VCDS is connected. Generation 6 is not in this build - stay on 12.00.5 if you use it. Everything else as 12.00.5.",
+      "firmware": {
+        "path": "V12.00.8/firmware.bin",
+        "size": 1633904,
+        "sha256": "fdea1d3a04932e85154d84e62aaea6246c0995f14a28ddf2746c0e81b3814cda"
+      },
+      "filesystem": {
+        "path": "V12.00.8/littlefs.bin",
+        "size": 458752,
+        "sha256": "d86e29a4f556a29c8bd6a08523822c30e1bef647d48764654bd35c611b00a50f"
+      }
+    },
+    {
       "version": "12.00.5",
       "channel": "beta",
       "date": "2026-12-20",

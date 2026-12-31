@@ -126,6 +126,7 @@ bool invertBrake = false;
 bool followHandbrake = false;
 bool followABS = true; // V11.00.0: open the clutch while the ABS is braking (the Haldex's own safety); off = our lock overrules the ABS
 bool volvoP2G2PositiveTorque = false; // V12.00.5: gen 21 torque lever sign (off = RE ch21 sweep 1020 -> 540)
+bool evenLockScale = false; // V12.00.8: Gen4 / 0AY 1-99 % spread evenly below the jump (off = true % of full lock)
 bool kugaVariant9V4N = false; // V12.00.5: Kuga unit is a 9V4N (off = 8V41, the bench unit)
 
 // Volvo P1 live readout - see ESP/Defs.h (the five P1 settings were removed 2026-12-08)
@@ -547,6 +548,7 @@ bool analyzerSerial = false; // Serial GVRET (SavvyCAN Serial Connection)
 // UDS MQB diagnostic polling (Gen 5 only)
 bool liveDiagEnabled = false;             // master live-diagnostics enable; gates UDS (Gen5) + TP2.0 (Gen2/4)
 volatile uint32_t externalDiagLastMs = 0; // last time an external scanner request was seen on Bus 0 (0 = never)
+volatile bool externalTp20Setup = false;  // the tool has set up a TP2.0 channel to the Haldex (0x200 "0A C0 ..")
 QueueHandle_t udsRxQueue = nullptr;
 volatile bool udsPollActive = false;      // poller owns the Haldex diag channel -> 0x779 replies stay off Bus 0
 volatile uint8_t udsSessionMode = 0;      // 0 none, 0x01 default session, 0x03 extended session

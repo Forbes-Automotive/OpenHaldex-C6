@@ -29,6 +29,7 @@ static uint32_t tp20DecodeId(uint8_t low, uint8_t prefix, bool &valid)
 
 static bool tp20SendRaw(uint32_t canId, const uint8_t *data, uint8_t len)
 {
+    if (externalOwnsTp20()) return false; // VCDS / ODIS has the channel now (V12.00.8)
     if (len == 0 || len > 8) return false;
     twai_message_t msg{};
     msg.identifier = canId;
