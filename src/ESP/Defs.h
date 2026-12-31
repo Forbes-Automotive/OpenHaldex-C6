@@ -393,20 +393,18 @@ bool isSupportedGeneration(uint8_t generation);   // can be picked from the web 
 #define GEN2_FEEDBACK_FULL_7H0 85 // 7H0 read-back: full valve reads 0xD5-0xD7 after any settled partial lock (0xFE only after a fast jump) -> / 85 so full lock shows 100 % (2026-11-27; it showed ~82 %) [REA lockfix_readback_fullscale B, MODELLED]
 extern volatile uint8_t gen2UnitType; // 0 = not known yet, 1 = 7H0 (its 0x2C0 is DLC 8), 2 = 1K0 (DLC 4) - set by the read-back decode
 
-// ----- Gen4 0BR (4) - Bremse_4 byte 0, (b0 - 0x80) x 112; 1-99 % = 0x81..0xFC
-#define GEN4_REQUEST_FULL 125      // steps above 0x80 for 100 % (1-99 % -> 1..124) [REA audit_gen4_0br #14/#21]
-#define GEN4_REQUEST_FULL_BYTE 0xFE // 100 %: 'mode 4' = the unit's ramped capacity, always >= 0xFD [REA audit_gen4_0br §8 / #43]
-#define GEN4_FEEDBACK_FULL 125     // 0x2C0 b1 - 0x80 at the top proportional step 0xFD (0xFE = at full capacity) [REA audit_gen4_0br #22]. 2026-11-27: the decode shows % of the present capacity (gen4CapacityUnits) - not used there any more
+// ----- Gen4 0BR (4) and Gen5 0AY (51) - Bremse_4 byte 0, (b0 - 0x80) x 112; 0x2C0 b1 reads back on the same scale
+#define BREMSE4_TOP_STEP 125    // steps above 0x80 at 0xFD = 14000, the top proportional request [REA audit_gen4_0br #14/#21, audit_gen5_0ay #11/#12]
+#define BREMSE4_TOP_UNITS 14000 // the torque 0xFD asks for (125 x 112)
+#define BREMSE4_FULL_BYTE 0xFE  // 100 %: the unit's whole present capacity [REA audit_gen4_0br §8 / #43, lockpath_gen5_0ay §5 item 4]
 
 // ----- Gen5 0CQ (50) / VAQ (52) - ESP_14 request byte, 0.4 %/step; feedback the same scale
 #define GEN50_REQUEST_FULL 250     // ESP_14 value at 100 % (0xFA); above it the unit ignores ESP_14 [REA audit_gen5_0cq S13, spec D1]
 #define GEN50_FEEDBACK_FULL GEN50_REQUEST_FULL // Allrad_03 b2 ALR_Ist_Proz 0..250 [KM 0.4 %] [REA audit A23]
 #define GEN52_FEEDBACK_FULL 200 // Quersperre_03 b2 QUER_Ist_Proz at full lock: MEASURED 200 (0xC8 / 0xE1 / 0xFA requests all read 80 % = 200 on the bench, standstill cap - Standalone/VAG_Gen5.cpp VAQ ESP_14 notes). 2026-11-27 (Adam): full lock shows 100 %, so full scale = the measured maximum, not the K-matrix 250 [REA audit §4: scale not in the dump]
 
-// ----- Gen5 0AY (51) - a PQ unit: Bremse_4 byte 0 like Gen4, but 100 % = 0xFD (0xFE = hold or capacity on the 0AY - two routines, lockpath_gen5_0ay #4 - never sent)
-#define GEN51_REQUEST_FULL 125      // steps above 0x80 for 100 % [REA audit_gen5_0ay #11/#12]
-#define GEN51_REQUEST_FULL_BYTE 0xFD // 100 %: top request 14000 [REA audit_gen5_0ay #20/#23]
-#define GEN51_FEEDBACK_FULL 125     // 0x2C0 b1 - 0x80 at 100 % (0xFD / 0xFE read 100 %) [REA audit_gen5_0ay #26/#48]
+// ----- Gen5 0AY (51) - a PQ unit: Bremse_4 byte 0 as above (V12.00.8: 100 % was 0xFD = under half lock)
+#define GEN51_CAPACITY_UNITS 32000 // cold capacity 0xCD34; ~28500 at a 100 C clutch model, which the unit does not send [REA lockpath_gen5_0ay]
 
 // ----- Gen6 (60 / 61): the request / feedback scale is in CAN/MagnaID.h (not public)
 #if !OH_MAGNA
@@ -678,6 +676,7 @@ extern bool followHandbrake;
 extern bool invertHandbrake;
 extern bool followABS; // setting: open the clutch while the ABS is braking (default on); off = our lock overrules the ABS
 extern bool volvoP2G2PositiveTorque; // setting (V12.00.5): gen 21 standalone lever on POSITIVE engine torque (off = the emulated negative sweep)
+extern bool evenLockScale; // setting (V12.00.8): Gen4 / 0AY - 1-99 % spread evenly up to 0xFD, no flat part; 100 % is still full lock
 extern bool kugaVariant9V4N; // setting (V12.00.5): the Kuga unit is a 9V4N - torque fixed at 300 Nm, the ceiling C is the lever
 extern bool tcForceMode;
 extern bool asrForceModeFlag;
@@ -965,6 +964,8 @@ extern bool liveDiagEnabled;     // master live-diagnostics enable (persisted, d
 #define EXTERNAL_DIAG_TIMEOUT_MS 4000u
 extern volatile uint32_t externalDiagLastMs;
 bool externalDiagActive();
+extern volatile bool externalTp20Setup; // that tool opened its own TP2.0 channel to the Haldex (V12.00.8)
+bool externalOwnsTp20();                // true = our TP2.0 code must send nothing, not even a channel close
 extern QueueHandle_t udsRxQueue; // parseCANHdx pushes 0x779 frames here
 // True while udsMQBTask owns the Haldex diagnostic channel (probe/session open
 // through to loop exit). parseCANHdx uses it to keep the Haldex's 0x779 replies

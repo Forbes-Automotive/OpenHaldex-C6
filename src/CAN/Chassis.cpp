@@ -1502,13 +1502,30 @@ static void chsDecodeCarVin(const twai_message_t &m)
 // UDS/TP2.0 tasks off until it goes quiet - so liveDiagEnabled restores on disconnection.
 static void chsNoteExternalTester(const twai_message_t &m)
 {
+  if (m.extd)
+  {
+    return; // every ID below is 11-bit
+  }
   const uint32_t id = m.identifier;
-  if (id == KWP_TP20_SETUP_TX_ID ||         // 0x200 TP2.0 channel setup
+  // V12.00.8: once connected, VCDS only sends on its TP2.0 data channel (0x764; a 7H0 uses 0x740), with a keep-alive at
+  // least every 0.65 s (vehicle-logs/vw-pq). Without these two our polling came back 4 s into its session.
+  const bool tp20Data = isPqChassisGeneration() &&
+                        (id == diagnostics_1_ID || id == (KWP_TP20_7H0_DATA_BASE | KWP_TP20_7H0_CHANNEL));
+  if (tp20Data ||
+      id == KWP_TP20_SETUP_TX_ID ||         // 0x200 TP2.0 channel setup
       id == OBD_FUNCTIONAL_REQ_ID ||        // OBD functional request (scan/clear)
       (id >= VAG_TESTER_REQ_FIRST_ID && id <= VAG_TESTER_REQ_LAST_ID) || // VAG UDS/KWP physical tester requests
       (haldexGeneration == GEN_FORD_KUGA && id == FORD_KUGA_DIAG_REQ) || // V11.00.10: Ford tool -> AWD module (0x761)
       (haldexGeneration == GEN_LANDROVER_GEN4 && id == LR_DIAG_REQ))     // V11.00.13: LR tool -> Haldex (0x795)
   {
+    if (!externalDiagActive())
+    {
+      externalTp20Setup = false; // a new visit: no channel of its own yet
+    }
+    if (id == KWP_TP20_SETUP_TX_ID && m.data_length_code >= 2 && m.data[0] == KWP_TP20_HALDEX_ADDR && m.data[1] == 0xC0)
+    {
+      externalTp20Setup = true;
+    }
     externalDiagLastMs = millis();
   }
 }

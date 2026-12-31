@@ -211,22 +211,7 @@ static void hdxDecodeGen4(const twai_message_t &m)
     // F1B08 = COMMANDED target min(request, F1AFE), not a measurement (#25)]
     // Read-back = % of the present capacity, like the lock request (both modes): 0xFD -> 44 % cold / 54 % at 90 C, 0xFE = 100 %.
     receivedHaldexEngagementRaw = m.data[1];
-    int engagementPercent = 0; // worked out in int so it can't wrap round
-    if (receivedHaldexEngagementRaw >= 0xFE)
-    {
-      engagementPercent = 100; // at the unit's present maximum capacity
-    }
-    else if (receivedHaldexEngagementRaw > 0x80)
-    {
-      // 2026-11-27: b1 echoes the commanded torque, (b1 - 0x80) x 112 units - shown as % of the present capacity, the
-      // same scale as gen4LockRequestByte(), rounded (0xFD = 14000 = 44 % cold). Before, 0xFD read 100 %.
-      engagementPercent = (int)(((uint32_t)(receivedHaldexEngagementRaw - 0x80) * 11200 + gen4CapacityUnits() / 2) / gen4CapacityUnits());
-    }
-    if (engagementPercent > 100)
-    {
-      engagementPercent = 100;
-    }
-    receivedHaldexEngagement = (uint8_t)engagementPercent;
+    receivedHaldexEngagement = capacityFeedbackPercent(receivedHaldexEngagementRaw, gen4CapacityUnits());
 
     receivedHaldexState = m.data[0];
     clearHaldexHealth();
@@ -407,31 +392,16 @@ static void hdxDecodeGen51(const twai_message_t &m)
   {
     // Byte 1 = the clutch torque the unit is applying, on the SAME scale
     // as our Bremse_4 lock request: 0x7F / 0x80 = none, 0x80 + n = n x 112 units,
-    // 0xFD = our 100 % request (0xFD on the lock request), 0xFE = at / over 0xFD.
-    // The unit never sends 0xFF. Before V11 this was mapped 0x80..0xFF
-    // with a ">= 99 -> 100" snap, because 0xFD only read 98-99 % on that
-    // scale (spec §7 #10). The correct scale makes the snap unnecessary.
+    // 0xFD = the top proportional request, 0xFE = above it (our 100 %).
+    // The unit never sends 0xFF.
     // [KM Allrad_1.Kupplungssteifigkeit_Mitte__Ist (3,-381) Nm/min]
     // [REA audit_gen5_0ay #26/#48/#50: FUN_c4b22c: 0x7F if Bremse_4 valid, mode 0, torque 0;
     // 0x80 if torque 0; else clamp(0x80 + T/112, 0x81..0xFE), T = 0xCD3E = clutch-layer
     // command min(target, 0xCD32 protection ceiling) - reads LOWER than our request while
     // a protection limit is active (F4); 0 when 0xCC86 in {1,6,7} (#49)]
-    // Read-back range = lock request range (both modes): 0x81..0xFC -> 0..99 %, 0xFD/0xFE = 100 %.
+    // Read-back = % of the capacity, like the lock request (V12.00.8): 0xFD -> 44 %, 0xFE -> 100 %.
     receivedHaldexEngagementRaw = m.data[1];
-    int engagementPercent = 0; // worked out in int so it can't wrap round
-    if (receivedHaldexEngagementRaw >= GEN51_REQUEST_FULL_BYTE)
-    {
-      engagementPercent = 100; // full request reached (0xFD) or above it (0xFE)
-    }
-    else if (receivedHaldexEngagementRaw > 0x80)
-    {
-      engagementPercent = ((int)receivedHaldexEngagementRaw - 0x80) * 100 / GEN51_FEEDBACK_FULL; // 0x81..0xFC -> 0..99 %
-    }
-    if (engagementPercent > 100)
-    {
-      engagementPercent = 100;
-    }
-    receivedHaldexEngagement = (uint8_t)engagementPercent;
+    receivedHaldexEngagement = capacityFeedbackPercent(receivedHaldexEngagementRaw, GEN51_CAPACITY_UNITS);
 
     receivedHaldexState = m.data[0];
     clearHaldexHealth();

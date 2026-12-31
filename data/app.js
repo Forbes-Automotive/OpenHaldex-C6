@@ -337,6 +337,8 @@ function updateVolvoSaabHint(gen) {
   // Gen 5 Lock Calibration card (V11.00.12): 0CQ / VAQ only
   const gen5Card = document.getElementById("gen5CalibrationCard");
   if (gen5Card) gen5Card.style.display = (gen === 50 || gen === 52) ? "" : "none";
+  const evenCard = document.getElementById("evenLockScaleCard");
+  if (evenCard) evenCard.style.display = (Number(gen) === 4 || Number(gen) === 51) ? "" : "none";
   const kugaCard = document.getElementById("kugaVariantCard");
   if (kugaCard) kugaCard.style.display = (gen === 45) ? "" : "none"; // V12.00.5: 8V41 / 9V4N tables
   const volvo21Card = document.getElementById("volvoP2G2LeverCard");
@@ -518,6 +520,8 @@ async function initStoredSettings() {
       data.invertHandbrake || false;
     // Follow ABS defaults ON (V11.00.0): only an explicit false turns it off
     document.getElementById("followABS").checked = data.followABS !== false;
+    const evenScale = document.getElementById("evenLockScale");
+    if (evenScale) evenScale.checked = data.evenLockScale || false;
     const kuga9V4N = document.getElementById("kugaVariant9V4N");
     if (kuga9V4N) kuga9V4N.checked = data.kugaVariant9V4N || false;
     const v21Pos = document.getElementById("volvoP2G2PositiveTorque");
@@ -1948,6 +1952,7 @@ function initSettings() {
     "followHandbrake",
     "invertHandbrake",
     "followABS",
+    "evenLockScale",
     "kugaVariant9V4N",
     "volvoP2G2PositiveTorque",
     "broadcastOpenHaldexOverCAN",
@@ -4527,7 +4532,7 @@ const BACKUP_GENERAL_KEYS = [
   "tcForceMode", "tcForceModeValue", "hazardForceMode", "hazardForceModeValue",
   "extButtonForceMode", "extBtnForceModeValue", "forceModesPriority", "driveModeForce", "driveModeForceValues",
   "disableOnboardButton", "disableExternalButton",
-  "followBrake", "invertBrake", "followHandbrake", "invertHandbrake", "followABS", "kugaVariant9V4N", "volvoP2G2PositiveTorque",
+  "followBrake", "invertBrake", "followHandbrake", "invertHandbrake", "followABS", "evenLockScale", "kugaVariant9V4N", "volvoP2G2PositiveTorque",
   "fixHunting", "dangerZoneEnabled", "esp14MinFloorPct", "bpkCeilingNm",
   "steeringScaleEnabled", "lockReleaseEnabled", "lockReleaseRatePerSec", "liveDiagEnabled", "ledBrightness",
   "slipWheelbaseMm", "slipTrackFrontMm", "slipTrackRearMm", "slipSteeringRatio",

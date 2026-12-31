@@ -9,7 +9,7 @@
     <meta http-equiv="Expires" content="0">
 
     <title>OpenHaldex-C6</title>
-    <link rel="stylesheet" href="style.css?v=20261220b">
+    <link rel="stylesheet" href="style.css?v=20261231b">
 
     <!-- Favicons -->
     <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
@@ -809,6 +809,18 @@
                 <div class="button-row">
                     <button class="btn-secondary" id="longLearnExport" type="button">Export report (.txt)</button>
                 </div>
+            </section>
+
+            <section class="card" id="evenLockScaleCard" style="display:none;">
+                <h2>Gen 4 / 0AY Lock Scale</h2>
+                <div class="toggle-group">
+                    <label class="toggle">
+                        <input type="checkbox" id="evenLockScale">
+                        <span class="toggle-slider"></span>
+                        <span class="toggle-label">Even Lock Scale</span>
+                    </label>
+                </div>
+                <p class="hint">Smooth 1-99 %, up to about 44 % real lock. 100 % is still full; 60:40 and 75:25 lock less.</p>
             </section>
 
             <section class="card" id="kugaVariantCard">
@@ -1623,7 +1635,7 @@
             </section>
         </div>
 
-        <script src="./app.js?v=20261220b" type="text/javascript"></script>
+        <script src="./app.js?v=20261231b" type="text/javascript"></script>
         <!-- The device now serves app.js/style.css with Cache-Control: no-cache
              (ETag revalidation), so this ?v= no longer needs bumping. It was
              changed once to escape the year-long cache older builds handed out. -->

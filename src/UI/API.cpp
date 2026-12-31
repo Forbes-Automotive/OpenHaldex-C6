@@ -1088,6 +1088,7 @@ static void settingsOutgoing(AsyncWebServerRequest *request)
     data["followHandbrake"] = followHandbrake;
     data["invertHandbrake"] = invertHandbrake;
     data["followABS"] = followABS; // V11.00.0
+    data["evenLockScale"] = evenLockScale; // V12.00.8
     data["kugaVariant9V4N"] = kugaVariant9V4N; // V12.00.5
     data["volvoP2G2PositiveTorque"] = volvoP2G2PositiveTorque; // V12.00.5
 
@@ -1462,6 +1463,11 @@ static void settingsIncoming(AsyncWebServerRequest *request, const String &body)
     if (data["volvoP2G2PositiveTorque"].is<bool>())
     {
         volvoP2G2PositiveTorque = data["volvoP2G2PositiveTorque"]; // V12.00.5: gen 21 standalone torque lever sign
+    }
+
+    if (data["evenLockScale"].is<bool>())
+    {
+        evenLockScale = data["evenLockScale"]; // V12.00.8: Gen4 / 0AY 1-99 % spread evenly below the jump
     }
 
     if (data["kugaVariant9V4N"].is<bool>())

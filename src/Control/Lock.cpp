@@ -99,12 +99,37 @@ static float getSteeringThrottleOverride()
   return (throttle - startPercent) * 100.0f / range;
 }
 
+// Gen4 / 0AY: the request tops out at 0xFD, then 100 % jumps to the unit's whole capacity (capacityLockByte).
+static bool requestJumpsToFull()
+{
+  return haldexGeneration == 4 || haldexGeneration == 51;
+}
+
+// The "Even Lock Scale" setting (V12.00.8): 1-99 % covers 0..14000 evenly instead of being true % of full lock. Not during
+// a Learn sweep - the saved table always describes the normal scale, so the setting can be switched without a new Learn.
+static bool evenLockScaleActive()
+{
+  return evenLockScale && requestJumpsToFull() && !haldexLearnActive;
+}
+
 // Look up the learn table: the smallest correction factor (0-100) whose learned
 // engagement reaches the wanted engagement. If nothing the sweep learned gets
 // there, use the entry that gave the most engagement.
 static uint8_t learnTableCorrectionFactor(uint8_t wantedEngagement)
 {
-  for (uint8_t i = 0; i <= 100; i++)
+  // V12.00.8, Gen4 / 0AY: only 100 % may use the step into full lock. Anything less that the sweep could not reach is
+  // held at the top proportional request (~44 %), not rounded up to full.
+  uint8_t top = 100;
+  if (requestJumpsToFull())
+  {
+    if (wantedEngagement >= 100)
+    {
+      return 100;
+    }
+    top = 99;
+  }
+
+  for (uint8_t i = 0; i <= top; i++)
   {
     if (haldexLearnTable[i] >= wantedEngagement)
     {
@@ -115,7 +140,7 @@ static uint8_t learnTableCorrectionFactor(uint8_t wantedEngagement)
   // requested lock exceeds anything the sweep learned - clamp to the highest learned entry
   uint8_t correctionFactor = 0;
   uint8_t bestEngagement = 0;
-  for (uint8_t i = 0; i <= 100; i++)
+  for (uint8_t i = 0; i <= top; i++)
   {
     if (haldexLearnTable[i] >= bestEngagement)
     {
@@ -683,7 +708,7 @@ uint8_t lockRequestPercent()
     return 0; // a lock gate is holding lock off
   }
 
-  if (haldexLearnTableValid)
+  if (haldexLearnTableValid && !evenLockScaleActive())
   {
     return learnTableCorrectionFactor((uint8_t)lockTarget); // measured lock request -> engagement curve
   }
@@ -695,34 +720,53 @@ uint8_t lockRequestPercent()
   return (uint8_t)lockTarget; // the lock request is linear, so no default fudge curve is needed
 }
 
-// Turn a lock % into the Bremse_4 byte 0 lock request value used by the PQ units
-// [KM Bremse_4.ABS_Vorgabewert_mitte_Kupplungs, byte 0]:
+// ===== Bremse_4 byte 0 as a share of the clutch's capacity: Gen4 0BR and Gen5 0AY =====
 //   0 %       -> 0x7F  valid "no torque" request, the clutch is commanded fully open
-//                [REA audit_gen4_0br #14/#21, audit_gen5_0ay #11: 0x7F -> mode 0, target 0]
-//   1 - 99 %  -> 0x80 + (percent x fullSteps / 100), so 0x81 .. 0xFC for 125 (linear torque request)
-//                [REA both: (b - 0x80) x 112, K1/K2 = 0xE000/0x200; 0BR 1/16 Nm = 7 Nm/step, INF]
-//   100 %     -> fullLockByte, each generation passes its own:
-//                Gen4 0xFE = "mode 4": last cycle's ramped capacity F1B00 (target 32000),
-//                always >= 0xFD's 14000 [REA audit_gen4_0br §8 / #43];
-//                0AY 0xFD = top request 14000, because 0xFE = HOLD there [REA audit_gen5_0ay #20/#23]
+//   1 - 99 %  -> 0x80 + n, n = p % x capacity / 112 [REA both: (b - 0x80) x 112, K1/K2 = 0xE000/0x200], up to 0xFD = 14000
+//   100 %     -> 0xFE = the unit's whole present capacity
+// One byte in 112-unit steps stops at 14000, under half of the capacity: from there to 99 % the request stays at 0xFD.
 // Never 0x00-0x7E or 0xFF: those are "invalid" and the unit ignores the byte.
-// The same builder runs in OEM and standalone mode (an ON block = our whole frame,
-// carFrameToHaldex), so the range is identical in both modes.
-uint8_t vagLockRequestByte(uint8_t fullSteps, uint8_t fullLockByte)
+// OEM and standalone use the same builder (an ON block = our whole frame, carFrameToHaldex).
+static uint8_t capacityLockByte(uint16_t capacityUnits)
 {
-  uint8_t lockPercent = lockRequestPercent();
-
+  const uint8_t lockPercent = lockRequestPercent();
   if (lockPercent == 0)
   {
     return 0x7F; // valid zero request: clutch open
   }
   if (lockPercent >= 100)
   {
-    return fullLockByte; // top of the range for this unit
+    return BREMSE4_FULL_BYTE; // the whole present capacity
   }
+  if (evenLockScaleActive())
+  {
+    capacityUnits = BREMSE4_TOP_UNITS; // 1..99 % -> 0x81..0xFC
+  }
+  uint32_t steps = ((uint32_t)lockPercent * capacityUnits + 5600) / 11200; // p % x capacity / 112 per step, rounded
+  if (steps < 1)
+  {
+    steps = 1;
+  }
+  if (steps > BREMSE4_TOP_STEP)
+  {
+    steps = BREMSE4_TOP_STEP; // 0xFD = 14000, the most a proportional request can ask for
+  }
+  return (uint8_t)(0x80 + steps);
+}
 
-  uint16_t step = ((uint16_t)lockPercent * fullSteps + 50) / 100; // 1..99 % -> 1..124 steps for 125 (rounded)
-  return (uint8_t)(0x80 + step);
+// 0x2C0 byte 1 (the torque the unit is commanding, same scale as the request) -> % of the capacity.
+uint8_t capacityFeedbackPercent(uint8_t raw, uint16_t capacityUnits)
+{
+  if (raw >= BREMSE4_FULL_BYTE)
+  {
+    return 100; // the unit's top reading: at its capacity
+  }
+  if (raw <= 0x80)
+  {
+    return 0;
+  }
+  const uint32_t percent = ((uint32_t)(raw - 0x80) * 11200 + capacityUnits / 2) / capacityUnits;
+  return (percent > 100) ? 100 : (uint8_t)percent;
 }
 
 // ===== Gen4 0BR lock request on the clutch's capacity (2026-11-27) =====
@@ -758,25 +802,15 @@ uint16_t gen4CapacityUnits()
 
 uint8_t gen4LockRequestByte()
 {
-  const uint8_t lockPercent = lockRequestPercent();
-  if (lockPercent == 0)
-  {
-    return 0x7F; // valid zero request: clutch open
-  }
-  if (lockPercent >= 100)
-  {
-    return GEN4_REQUEST_FULL_BYTE; // 0xFE = the whole present capacity
-  }
-  uint32_t steps = ((uint32_t)lockPercent * gen4CapacityUnits() + 5600) / 11200; // p % x capacity / 112 per step, rounded
-  if (steps < 1)
-  {
-    steps = 1;
-  }
-  if (steps > GEN4_REQUEST_FULL)
-  {
-    steps = GEN4_REQUEST_FULL; // 0xFD = 14000, the most a proportional request can ask for
-  }
-  return (uint8_t)(0x80 + steps);
+  return capacityLockByte(gen4CapacityUnits());
+}
+
+// Gen5 0AY (V12.00.8): 100 % used to send 0xFD = 14000, only 44-49 % of the capacity. 0xFE is right here too: the 5 ms
+// routine leaves the target alone, the 10 ms one sets it to the capacity 0xCD34, and that task always runs (same
+// instructions in sw7521 and sw7543). From the unit's code - not measured on a 0AY907554F yet.
+uint8_t gen51LockRequestByte()
+{
+  return capacityLockByte(GEN51_CAPACITY_UNITS);
 }
 
 // ===== Brake / handbrake / ABS for the Haldex (V11.00.0) =====
@@ -1298,8 +1332,12 @@ void scoreLearnTable(const uint8_t *table, LearnScore &out)
 
   // Largest rise between consecutive steps after the first engage step. The
   // table is monotonic (runLearnSweep holds the peak) so the delta is >= 0.
+  // Gen4 / 0AY (V12.00.8): the step into 100 % is left out - their request tops out at 0xFD, then 100 % asks for the
+  // whole capacity (capacityLockByte), so that jump is the unit, not a fault. Only once the sweep reached that top.
+  const bool jumpsToFull = requestJumpsToFull() && table[99] >= LL_TOP_STEP_MIN;
+  const uint8_t lastStep = jumpsToFull ? 99 : 100;
   out.maxStep = 0;
-  for (uint16_t i = (uint16_t)out.engageCF + 1; i <= 100; i++)
+  for (uint16_t i = (uint16_t)out.engageCF + 1; i <= lastStep; i++)
   {
     const uint8_t d = table[i] - table[i - 1];
     if (d > out.maxStep)
@@ -1443,8 +1481,8 @@ uint8_t gen2LockRequestByte()
 
 // ===== Gen1 (02D900554B) lock request (V11.00.0) =====
 
-// Gen1: Bremse_4 byte 0 for the lock asked for right now. The general
-// vagLockRequestByte() spreads 1-99 % over 0x81..0xFC, but on the 02D everything
+// Gen1: Bremse_4 byte 0 for the lock asked for right now. Spreading
+// 1-99 % over 0x81..0xFC would be wrong: on the 02D everything
 // from 0xCA up is already full lock, so 60-99 % would all come out as 100 %.
 // This uses the 02D's own scale instead: 1-99 % -> 0x81..0xC9.
 uint8_t gen1LockRequestByte()
