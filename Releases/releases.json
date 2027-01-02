@@ -3,6 +3,23 @@
   "latest": "11.00.6",
   "releases": [
     {
+      "version": "12.00.12",
+      "channel": "beta",
+      "date": "2027-01-02",
+      "ota": true,
+      "notes": "Beta, not tested on a car yet. Gauges now show a mode forced by ESP off, the hazards, the external button or the drive mode select, over WiFi and CAN (update can2gauge to 1.8.1 too). Magna TorquSplit: Factory Race and Factory Drift modes, Corner Split in place of the steering add, Drift Test for the bench, no lock after the unit woke up fixed, and Stock works on a classic-CAN unit swapped into an MQB car that came with a Haldex. Ford Kuga 8V41: Learn is no longer offered, because that unit can't be learned parked.",
+      "firmware": {
+        "path": "V12.00.12/firmware.bin",
+        "size": 1668976,
+        "sha256": "8bcb82b27732c5e96176f534298c309e8dd9fda4cf09d0def33e6f3833cf34f9"
+      },
+      "filesystem": {
+        "path": "V12.00.12/littlefs.bin",
+        "size": 458752,
+        "sha256": "e2d904630da77a8126f2fc8faa26dd31ef6a172b6f058fdd0dacd0a14fe0942f"
+      }
+    },
+    {
       "version": "12.00.8",
       "channel": "beta",
       "date": "2026-12-31",

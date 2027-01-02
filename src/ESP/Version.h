@@ -2,7 +2,7 @@
 #include "ESP/Defs.h"
 
 // Current firmware version
-#define FW_VERSION "12.00.8" // also bump data/version.json ("fs")
+#define FW_VERSION "12.00.12" // also bump data/version.json ("fs")
 
 // Hardware (PCB) version shown in System Info. One board so far; when a second
 // one exists, readBoardRev() (OpenHaldexC6_defs.h, not written yet) picks it.
@@ -1332,6 +1332,39 @@ V12.00.4 - (2026-12-19, BETA, not tested in a car yet) Volvo DEM status bits dec
           (own config + EEPROM): valve 0 / 750 / 937 / 1068 / 1164 / 1196 / 1212 / 1221 / 1442 mA at
           0 / 1 / 10 / 25 / 50 / 75 / 90 / 99 / 100 %, no monitor faults. Lock in the car follows the hydraulics.
 
+V12.00.12 - (2027-01-02, BETA, not tested on hardware yet) Gauges show a forced mode.
+        - ESP off, hazards, the external button or the drive mode select forcing a mode: the gauges are now told that mode and what
+          forces it, over WiFi (OhxStatus mode / forcedBy) and CAN (0x6B0 bytes 6 / 5). They were told the selected mode, so they
+          went on showing Stock. The selected mode itself is not changed, and comes back when the trigger ends.
+        - can2gauge 1.8.1 uses forcedBy. Older gauges show the forced mode too, without the reason.
+        - The web page's script is packed in the web image (main.js.gz): the image no longer fitted its partition. data/app.js is
+          still the file to edit, and a few bytes named app.js stay so V11.00.2 and older accept the update.
+
+V12.00.11 - (2027-01-02, BETA, not tested in a car yet) Generation 60: Stock, Factory Race and Factory Drift in a car that never had this unit.
+        Snapshot before: OpenHaldex-C6_fw12.00.10_pre-magna-swap-stock.zip.
+        - Use with Standalone off in an MQB car that came with a Haldex. A car that came with this unit is unchanged: Stock
+          still passes its frames untouched.
+
+V12.00.10 - (2027-01-01, BETA, not tested in a car yet) Generation 60 / 61: Factory Race and Factory Drift as modes.
+        Snapshot before: OpenHaldex-C6_fw12.00.9_pre-factory-modes.zip.
+        - The unit's own Race / Drift set, run by the car's own frames: Stock, except that the unit is told the car is in that
+          drive mode. Stock itself is unchanged. Not in Standalone (the unit needs the car's real torque and lateral g).
+        - In the mode buttons, the buttons on the controller, TC / hazards / external force mode and the drive mode table, so the
+          car's Individual can be set to Factory Drift, for example. Hidden on every other generation. LED amber / purple.
+        - Estimated clutch torque now uses the full scale seen in a car log (was 2.5x too low).
+        - Web cache key 20270101b.
+
+V12.00.9 - (2027-01-01, generation 61 bench-run over USB; web page and generation 60 not tested yet) Generation 60 / 61: Drift Test, and Corner Split buttons on the dashboard.
+        Snapshot before: OpenHaldex-C6_fw12.00.8_pre-drift-test.zip.
+        - Drift Test (Settings, Magna card): a simulated corner that swings left and right by itself. Runs our Drift + /
+          Race + / Corner + or the unit's own Drift / Race / Normal, with or without opposite lock. Shows the steering angle,
+          lateral g, lock % per side and a count of side changes. Standalone only, never saved; stops when the page closes,
+          the car moves, or after 5 minutes. POST /api/magna/sweep/run | stop; /api/magna "sweep" and position per half.
+        - Dashboard: Off / Corner + / Race + / Drift + buttons under the modes (the same saved setting as the Magna card).
+        - Fixed: no lock when the unit woke up with a lock mode already on (50:50 stayed at 0 % until the mode went to FWD
+          and back). Each half is now held open for the first half second. Stock is unchanged.
+        - Web cache key 20270101a.
+
 V12.00.8 - (2026-12-31, BETA, not tested on hardware yet) 0AY full lock, Long Learn on Gen4 / 0AY, VCDS session.
         Snapshot before: OpenHaldex-C6_fw12.00.7_pre-0ay-full-lock.zip.
         - Gen5 0AY: 100 % (50:50 too) sends Bremse_4 0xFE = the unit's whole capacity. It sent 0xFD = 14000, 44-49 % of it,
@@ -1347,6 +1380,19 @@ V12.00.8 - (2026-12-31, BETA, not tested on hardware yet) 0AY full lock, Long Le
           lock less. The Learn table is not used while it is on. Web cache key 20261231b.
         - VCDS / ODIS: Live Diagnostics now stays paused for the tool's whole TP2.0 session (0x764 / 0x740), not just 4 s
           after it connects, and sends nothing on that channel once the tool has it (PQ generations).
+
+V12.00.7 - (2026-12-31, not built or tested yet) Generation 60 / 61 Add Lock: Corner Split (Corner + / Race + / Drift +) replaces
+        the steering add. Snapshot before: OpenHaldex-C6_fw12.00.6_pre-magna-corner-split.zip.
+        - Moves lock to the outside wheel and, with Ease Inside Wheel (default on), takes the same amount off the inside
+          one. Off by default; never in Stock. The old steering add settings are dropped, not converted.
+        - Lateral acceleration is now read from the car (ESP_02 0x101); Drift + needs it.
+        - /api/settings magnaSplitMode / magnaSplitPct / magnaSplitEase replace magnaSteerAdd*; addLeft / addRight can be
+          negative (eased); /api/magna lateralG. Web cache key 20261231a.
+        - Generation 61 in a car: the unit now keeps getting the car's real lateral acceleration outside Stock.
+
+V12.00.6 - (2026-12-31, not built or tested yet) Serial lab: a bench test command for generation 60 / 61. Standalone only,
+        off by default, never saved; nothing changes in a car or in any mode while it is off.
+        Snapshot before: OpenHaldex-C6_fw12.00.5_pre-magna-drive-profile-bench.zip.
 
 V12.00.5 - (2026-12-20, BETA, not tested in a car yet) RE cross-check fixes: Kuga 9V4N, Learn when parked, LR / SPC
         standalone frames, required blocks, 0AY steering, Gen 21 lever setting, 7H0 diagnostics. Includes V12.00.4 above

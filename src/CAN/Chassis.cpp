@@ -184,6 +184,17 @@ static int noteUnlisted(const twai_message_t &f)
 // fed only while fresh, else 0 (straight), so it falls back to plain relative slip
 // rather than mis-compensating on a stale angle. V11.00.12: shared by ESP_19 (MQB)
 // and Bremse_3 (PQ) - slip used to be MQB only.
+// V12.00.7: lateral acceleration from an ESP_02-layout frame: b1[4-6] validity bits (0 = valid), b2 = 0.01 g a bit,
+// 127 = 0, 254 / 255 = init / error. + = left turn.
+void chsLateralG(uint8_t validityByte, uint8_t raw)
+{
+  if ((validityByte & 0x70) != 0 || raw >= 0xFE)
+    return; // not valid: receivedLateralMs goes stale
+  receivedLateralG = ((int)raw - 127) * 0.01f;
+  const uint32_t now = millis();
+  receivedLateralMs = (now == 0) ? 1 : now;
+}
+
 void updateCornerSlip()
 {
   int16_t steerTenths = 0;
@@ -633,6 +644,12 @@ static void chsDecodeVag(const twai_message_t &m)
     receivedSteeringMs = millis();
     break;
   }
+
+  case ESP_02:
+    // MQB ESP_02 (0x101): lateral accel b2, validity bits b1[4-6] (0 = valid)
+    if (m.data_length_code >= 3)
+      chsLateralG(m.data[1], m.data[2]);
+    break;
 
   case ESP_21:
   {

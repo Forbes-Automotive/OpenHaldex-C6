@@ -168,7 +168,7 @@ static void sendMagna(uint8_t seq)
     m.faults[h] = magnaFaultCount[h];
     m.actTemp[h] = (liveH && a != MAGNA_LIVE_NONE_S16) ? tenths(a / 64.0f) : OHX_NONE_T;
     m.clutchTemp[h] = (liveH && c != MAGNA_LIVE_NONE_S16) ? (int16_t)(c / 10) : OHX_NONE_T;
-    m.addPct[h] = magnaAddNow[h];
+    m.addPct[h] = (magnaAddNow[h] > 0) ? (uint8_t)magnaAddNow[h] : 0; // the packet only carries added lock; an eased half shows 0
   }
   for (uint8_t i = 0; i < 4; i++)
     m.window[i] = magnaOutWin[i];
@@ -209,12 +209,14 @@ static void sendStatus()
   s.fw[1] = mi;
   s.fw[2] = pa;
   s.generation = haldexGeneration;
-  s.mode = (uint8_t)state.mode;
+  uint8_t forcedBy;
+  s.mode = getModeInForce(forcedBy); // V12.00.12: a forced mode too (was always the selected one)
+  s.forcedBy = forcedBy;
 
   const bool chassisOk = hasCANChassis, haldexOk = hasCANHaldex;
   s.flags[0] = (isStandalone ? OHX_F0_STANDALONE : 0) | (chassisOk ? OHX_F0_CHASSIS_CAN : 0) |
                (haldexOk ? OHX_F0_HALDEX_CAN : 0) | (disableController ? OHX_F0_CTRL_OFF : 0) |
-               (isBusFailure ? OHX_F0_BUS_FAIL : 0) | (state.modeOverride ? OHX_F0_OVERRIDE : 0) |
+               (isBusFailure ? OHX_F0_BUS_FAIL : 0) | (s.forcedBy != OHX_FORCED_NONE ? OHX_F0_OVERRIDE : 0) |
                (broadcastOpenHaldexOverCAN ? OHX_F0_CAN_BCAST : 0) | (haldexLearnTableValid ? OHX_F0_LEARNED : 0);
   s.flags[1] = (tcForceModeFlag ? OHX_F1_TC_FORCE : 0) | (hazardForceModeFlag ? OHX_F1_HAZARD : 0) |
                (extButtonForceModeFlag ? OHX_F1_EXT_BTN : 0) | (brakeActive ? OHX_F1_BRAKE : 0) |
@@ -318,7 +320,7 @@ static uint8_t execute(const OhxCommand &c)
   switch (c.cmd)
   {
   case OHX_C_MODE: // as POST /api/mode - the rules live in requestMode() (IO/IO.cpp)
-    if (c.arg[0] >= (uint8_t)openHaldexMode_t_MAX)
+    if (!modeAvailable(c.arg[0]))
       return OHX_R_INVALID;
     if (disableController)
       return OHX_R_CTRL_OFF;

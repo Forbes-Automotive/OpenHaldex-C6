@@ -13,6 +13,10 @@
 // ---- frames / passthrough (60 / 61 are refused, but the passthrough hooks still run for every generation) ----
 void magnaInit() {}
 bool magnaTestActive() { return false; }
+bool magnaLabCommand(const char *, const char *) { return false; }
+const char *magnaSweepRun(bool, uint8_t, bool, uint8_t, uint16_t) { return "Not in this build"; }
+void magnaSweepStop() {}
+void magnaSweepInfo(MagnaSweepInfo &info) { info = {}; }
 void magnaComputeWindows(uint8_t out[4])
 {
   out[0] = 0;
@@ -33,6 +37,7 @@ void Gen6_Magna_fd10() {}
 void Gen6_Magna_fd20() {}
 void Gen6_Magna_fd100() {}
 void magnaVinTick() {}
+void magnaStockTick() {}
 const uint8_t *idSeqForFd(uint32_t) { return nullptr; }
 void fdCounterAndCrc(CanFdFrame &f, uint8_t &ctr)
 {

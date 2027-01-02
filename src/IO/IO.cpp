@@ -273,7 +273,7 @@ static void cycleToNextMode()
     }
   }
 
-  if (nextMode < (uint8_t)openHaldexMode_t_MAX)
+  if (nextMode < (uint8_t)openHaldexMode_t_MAX && modeAvailable(nextMode))
   {
     state.mode = (openHaldexMode_t)nextMode; // If the next mode is valid, change the current mode to it.
   }
@@ -302,9 +302,19 @@ void modeChange(void)
   cycleToNextMode();
 }
 
+// The factory modes (V12.00.10) need the car's own frames and a unit that reads the drive profile
+bool modeAvailable(uint8_t mode)
+{
+  if (mode == MODE_FACTORY_RACE || mode == MODE_FACTORY_DRIFT)
+  {
+    return isMagnaGeneration(haldexGeneration) && !isStandalone;
+  }
+  return mode < (uint8_t)openHaldexMode_t_MAX;
+}
+
 bool requestMode(uint8_t mode)
 {
-  if (mode >= (uint8_t)openHaldexMode_t_MAX || disableController)
+  if (!modeAvailable(mode) || disableController)
   {
     return false;
   }
@@ -328,7 +338,7 @@ bool requestMode(uint8_t mode)
 void setStandaloneMode(bool on)
 {
   isStandalone = on; // the frame task follows on its own (ownFramesActive)
-  if (isStandalone && state.mode == MODE_STOCK && !disableController)
+  if (isStandalone && (state.mode == MODE_STOCK || !modeAvailable(state.mode)) && !disableController)
   {
     state.mode = MODE_FWD;
     lastMode = state.mode;
@@ -740,6 +750,12 @@ void updateTriggers(void *arg)
         break;
       case 5:
         strip.setLedColorData(ledChannel, ledBrightness, ledBrightness, ledBrightness); // white
+        break;
+      case MODE_FACTORY_RACE:
+        strip.setLedColorData(ledChannel, ledBrightness, ledBrightness / 2, 0); // amber
+        break;
+      case MODE_FACTORY_DRIFT:
+        strip.setLedColorData(ledChannel, ledBrightness / 2, 0, ledBrightness); // purple
         break;
       }
       strip.show(); // Update the LED strip to reflect the new colour settings

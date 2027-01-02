@@ -79,6 +79,8 @@ bool receivedLockRequestValid = false; // Gen5 0CQ: 0x118 b1 bit 6 [KM ALR_Sende
 // values received from Chassis CAN
 float receivedPedalValue = 0;
 uint16_t receivedVehicleSpeed = 0;
+volatile float receivedLateralG = 0;       // measured lateral accel, g, + = left turn (V12.00.7)
+volatile uint32_t receivedLateralMs = 0;   // 0 = never
 float receivedSteeringAngle = 0; // steering-wheel angle magnitude (deg, abs)
 bool receivedSteeringEstimated = false; // V12.00.5: true = estimated scale (Volvo P1 / P3), the steering curve does not use it
 uint32_t receivedSteeringMs = 0; // millis() of last decoded steering frame (0 = never)
@@ -145,12 +147,10 @@ uint8_t magnaAddPct = 0;                              // Add Lock: fixed add % (
 bool magnaThrAddOn = false;                           // Add Lock: throttle add (persisted)
 uint8_t magnaThrAddPct = 30;
 uint8_t magnaThrAddStart = 20;
-bool magnaSteerAddOn = false;                         // Add Lock: steering add (persisted)
-uint8_t magnaSteerAddPct = 20;
-uint16_t magnaSteerAddStart = 15;
-uint16_t magnaSteerAddFull = 180;
-bool magnaSteerAddOutside = false;
-volatile uint8_t magnaAddNow[2] = {0, 0};
+uint8_t magnaSplitMode = MAGNA_SPLIT_OFF;             // Add Lock: corner split (persisted, V12.00.7)
+uint8_t magnaSplitPct = 100;
+bool magnaSplitEase = true;
+volatile int8_t magnaAddNow[2] = {0, 0};
 volatile uint8_t magnaApplied[2] = {MAGNA_FEEDBACK_NONE, MAGNA_FEEDBACK_NONE};
 volatile uint32_t magnaStatusMs[2] = {0, 0};
 volatile uint8_t magnaOutWin[4] = {0, MAGNA_WINDOW_OPEN, 0, MAGNA_WINDOW_OPEN};

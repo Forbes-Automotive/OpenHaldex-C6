@@ -50,7 +50,7 @@ enum ohxType_t : uint8_t
 #define OHX_F0_HALDEX_CAN 0x04  // Haldex CAN alive (lockActual valid)
 #define OHX_F0_CTRL_OFF 0x08    // controller disabled (stock pass-through)
 #define OHX_F0_BUS_FAIL 0x10
-#define OHX_F0_OVERRIDE 0x20    // a force mode (TC / hazard / external button) is overriding the mode
+#define OHX_F0_OVERRIDE 0x20    // something is forcing the mode: see forcedBy (never set before OpenHaldex 12.00.12)
 #define OHX_F0_CAN_BCAST 0x40   // 0x6B0 broadcast / 0x6A0 control enabled
 #define OHX_F0_LEARNED 0x80     // a learned engagement table is in use
 // flags[1]
@@ -74,6 +74,13 @@ enum ohxType_t : uint8_t
 // flags[3]
 #define OHX_F3_ASR_OFF 0x01
 #define OHX_F3_USE_CAN 0x02     // standalone: 'Use CAN if Available' is on (the car's CAN is still read, so Expert can run)
+
+// OhxStatus.forcedBy: what is forcing the mode (also byte 5 of the 0x6B0 CAN broadcast). 0 from OpenHaldex before 12.00.12
+#define OHX_FORCED_NONE 0
+#define OHX_FORCED_ESP 1        // ESP / traction control switched off
+#define OHX_FORCED_HAZARD 2     // hazard lights
+#define OHX_FORCED_BUTTON 3     // external button held
+#define OHX_FORCED_DRIVE_MODE 4 // the car's drive mode select
 
 // OhxMagna.flags
 #define OHX_MG_LEFT 0x01       // left half's status frame heard (lockPct[0] / nm[0] valid)
@@ -137,7 +144,7 @@ struct __attribute__((packed)) OhxStatus
   uint8_t seq;            // +1 per packet
   uint8_t fw[3];          // major, minor, patch
   uint8_t generation;     // haldexGeneration
-  uint8_t mode;           // the mode in force (openHaldexMode_t)
+  uint8_t mode;           // the mode in force, a forced one included (openHaldexMode_t)
   uint8_t flags[4];       // OHX_F*
   uint8_t lockTarget;     // % requested
   uint8_t lockActual;     // % engagement reported by the Haldex, OHX_NONE8 without Haldex CAN
@@ -164,7 +171,8 @@ struct __attribute__((packed)) OhxStatus
   uint8_t ackSeq;         // its seq
   uint8_t ackResult;      // ohxResult_t
   uint8_t channel;        // the OpenHaldex's WiFi channel
-  uint8_t spare[3];
+  uint8_t forcedBy;       // OHX_FORCED_*: what is forcing the mode, 0 = nothing (was spare[0], always 0)
+  uint8_t spare[2];
   char name[24];          // its AP SSID
 };
 

@@ -189,11 +189,9 @@ void readEEP() // function to read stored preferences into runtime variables
     pref.putBool("mgThrOn", magnaThrAddOn);                    // V12.00.0: Magna Add Lock, throttle
     pref.putUChar("mgThrPct", magnaThrAddPct);
     pref.putUChar("mgThrStart", magnaThrAddStart);
-    pref.putBool("mgStrOn", magnaSteerAddOn);                  // V12.00.0: Magna Add Lock, steering
-    pref.putUChar("mgStrPct", magnaSteerAddPct);
-    pref.putUShort("mgStrStart", magnaSteerAddStart);
-    pref.putUShort("mgStrFull", magnaSteerAddFull);
-    pref.putBool("mgStrOut", magnaSteerAddOutside);
+    pref.putUChar("mgSplit", magnaSplitMode);                  // V12.00.7: Magna Add Lock, corner split
+    pref.putUChar("mgSplitPct", magnaSplitPct);
+    pref.putBool("mgSplitEase", magnaSplitEase);
     pref.putUShort("slipWheelbase", slipWheelbaseMm);                         // save vehicle wheelbase (mm)
     pref.putUShort("slipTrackFront", slipTrackFrontMm);                       // save vehicle front track (mm)
     pref.putUShort("slipTrackRear", slipTrackRearMm);                         // save vehicle rear track (mm)
@@ -277,13 +275,11 @@ void readEEP() // function to read stored preferences into runtime variables
     magnaThrAddOn = pref.getBool("mgThrOn", false);
     magnaThrAddPct = (uint8_t)constrain((int)pref.getUChar("mgThrPct", 30), 0, 100);
     magnaThrAddStart = (uint8_t)constrain((int)pref.getUChar("mgThrStart", 20), 0, 95);
-    magnaSteerAddOn = pref.getBool("mgStrOn", false);
-    magnaSteerAddPct = (uint8_t)constrain((int)pref.getUChar("mgStrPct", 20), 0, 100);
-    magnaSteerAddStart = (uint16_t)constrain((int)pref.getUShort("mgStrStart", 15), 0, 540);
-    magnaSteerAddFull = (uint16_t)constrain((int)pref.getUShort("mgStrFull", 180), 1, 600);
-    if (magnaSteerAddFull <= magnaSteerAddStart)
-      magnaSteerAddFull = magnaSteerAddStart + 1;
-    magnaSteerAddOutside = pref.getBool("mgStrOut", false);
+    magnaSplitMode = pref.getUChar("mgSplit", MAGNA_SPLIT_OFF); // V12.00.7 (the old mgStr* steering add is not carried over)
+    if (magnaSplitMode > MAGNA_SPLIT_DRIFT)
+      magnaSplitMode = MAGNA_SPLIT_OFF;
+    magnaSplitPct = (uint8_t)constrain((int)pref.getUChar("mgSplitPct", 100), 0, 100);
+    magnaSplitEase = pref.getBool("mgSplitEase", true);
     if (canFdArbKbps < 125 || canFdArbKbps > 1000)
       canFdArbKbps = 500;
     if (canFdDataFactor < 1 || canFdDataFactor > 10)
@@ -563,11 +559,15 @@ void readEEP() // function to read stored preferences into runtime variables
     case 5:
       state.mode = MODE_EXPERT; // set MODE_EXPERT
       break;
+    case MODE_FACTORY_RACE:
+    case MODE_FACTORY_DRIFT:
+      state.mode = (openHaldexMode_t)lastMode; // V12.00.10 (runs as Stock if the generation isn't a Magna any more)
+      break;
     default:                    // unrecognized value
       state.mode = MODE_FWD;    // default to MODE_FWD
       break;
     } 
-    if (isStandalone && state.mode == MODE_STOCK && !disableController)
+    if (isStandalone && (state.mode == MODE_STOCK || state.mode >= MODE_FACTORY_RACE) && !disableController)
     {
       state.mode = MODE_FWD; // V11.00.12: standalone has no Stock (older firmware could save it)
       lastMode = state.mode; // V12.00.0: and remember it, as setStandaloneMode() does - /api/settings showed Stock until a mode change
@@ -651,11 +651,9 @@ void writeEEP(void *arg) // task function to periodically write preferences
     pref.putBool("mgThrOn", magnaThrAddOn);                    // V12.00.0: Magna Add Lock, throttle
     pref.putUChar("mgThrPct", magnaThrAddPct);
     pref.putUChar("mgThrStart", magnaThrAddStart);
-    pref.putBool("mgStrOn", magnaSteerAddOn);                  // V12.00.0: Magna Add Lock, steering
-    pref.putUChar("mgStrPct", magnaSteerAddPct);
-    pref.putUShort("mgStrStart", magnaSteerAddStart);
-    pref.putUShort("mgStrFull", magnaSteerAddFull);
-    pref.putBool("mgStrOut", magnaSteerAddOutside);
+    pref.putUChar("mgSplit", magnaSplitMode);                  // V12.00.7: Magna Add Lock, corner split
+    pref.putUChar("mgSplitPct", magnaSplitPct);
+    pref.putBool("mgSplitEase", magnaSplitEase);
     pref.putUShort("slipWheelbase", slipWheelbaseMm);                         // write vehicle wheelbase (mm)
     pref.putUShort("slipTrackFront", slipTrackFrontMm);                       // write vehicle front track (mm)
     pref.putUShort("slipTrackRear", slipTrackRearMm);                         // write vehicle rear track (mm)
