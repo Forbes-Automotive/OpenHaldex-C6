@@ -3,6 +3,23 @@
   "latest": "11.00.6",
   "releases": [
     {
+      "version": "12.00.12",
+      "channel": "beta",
+      "date": "2027-01-02",
+      "ota": true,
+      "notes": "Beta, not tested on a car yet. Gauges now show a mode forced by ESP off, the hazards, the external button or the drive mode select, over WiFi and CAN (update can2gauge to 1.8.1 too). Magna TorquSplit: Factory Race and Factory Drift modes, Corner Split in place of the steering add, Drift Test for the bench, no lock after the unit woke up fixed, and Stock works on a classic-CAN unit swapped into an MQB car that came with a Haldex. Ford Kuga 8V41: Learn is no longer offered, because that unit can't be learned parked.",
+      "firmware": {
+        "path": "V12.00.12/firmware.bin",
+        "size": 1668976,
+        "sha256": "8bcb82b27732c5e96176f534298c309e8dd9fda4cf09d0def33e6f3833cf34f9"
+      },
+      "filesystem": {
+        "path": "V12.00.12/littlefs.bin",
+        "size": 458752,
+        "sha256": "e2d904630da77a8126f2fc8faa26dd31ef6a172b6f058fdd0dacd0a14fe0942f"
+      }
+    },
+    {
       "version": "12.00.8",
       "channel": "beta",
       "date": "2026-12-31",
@@ -85,23 +102,6 @@
         "path": "V11.00.17/littlefs.bin",
         "size": 458752,
         "sha256": "1a5b2154c4a3648eaf7c8e4b829b528187edb369170d6cbf7b21ee5e7d7f6bd1"
-      }
-    },
-    {
-      "version": "11.00.16",
-      "channel": "beta",
-      "date": "2026-11-30",
-      "ota": true,
-      "notes": "Volvo P1 (S40 / V50): 50:50 / 60:40 / 75:25 now act in normal mode - torque, rpm and a road speed are sent so the module responds with ignition on, standing still; Stock stays untouched passthrough. Follow Brake on by default for the P1. P1 steering angle decoded (Steering Health no longer always Unhealthy). Not yet car-tested. Engine temps: PQ coolant now from the ECU (Motor_2), a missing oil sender shows -- instead of -60 C; MQB coolant + oil from Motor_07. Fix: a fresh (erased) install saved Haldex generation 0 - no lock in any mode while the page still showed Gen1; such units now come up as Gen1 by themselves, and the page flags an unknown generation.",
-      "firmware": {
-        "path": "V11.00.16/firmware.bin",
-        "size": 1572848,
-        "sha256": "8a3290f70b8bfbdf45bb10bd39c2d8432fc0107cf42d47caf6564c489f605690"
-      },
-      "filesystem": {
-        "path": "V11.00.16/littlefs.bin",
-        "size": 458752,
-        "sha256": "55827b0a6c14d68ae56d2f3530c9a117ce1010df22a1127107594cd4866c5ce5"
       }
     },
     {
@@ -265,8 +265,8 @@
       "notes": "Every generation brought in line with the Haldex units' own code: correct lock bytes in OEM and Standalone, the unit's own fault / limp / over-temp warnings on a new Haldex Warning card, Follow ABS (on by default), Volvo P2 facelift reply decode and the Volvo Gen5 SPC unit. Run Learn Haldex again after updating. Re-released 2026-11-03 with the V11.00.4 lock fixes: OEM-mode frame edits back to V10 on Gen1/2/4/0CQ/0AY (the car's brake bits no longer cut the lock), FWD turns the Gen1/2 pump off.",
       "firmware": {
         "path": "V11.00.0/firmware.bin",
-        "size": 1782272,
-        "sha256": "dafd64d75d13c3e2b90d01a9a88cec52ac1f265c0e4c67ab071f928abb125942"
+        "size": 1782176,
+        "sha256": "a3fe76675aa09d021f4396247414f5f8e8d4e6952916f19932e8489a7088f1a6"
       },
       "filesystem": {
         "path": "V11.00.0/littlefs.bin",
@@ -333,13 +333,13 @@
       "notes": "Stock no longer latches high lock, bus-silence zeroing, BLE boot-loop and heap fixes, platform 55.03.312, Long Learn rework, stopped CAN controllers restarted.",
       "firmware": {
         "path": "V9.00.6/firmware.bin",
-        "size": 1762032,
-        "sha256": "56def3948e1cfd1feec8d566ac32dc17de681aabf93155e9e86e016a50f0b02c"
+        "size": 1763152,
+        "sha256": "b82dbae74d9e220d3cb71c6960d7e2d0be313946f9625f97155bdf296148393f"
       },
       "filesystem": {
         "path": "V9.00.6/littlefs.bin",
         "size": 458752,
-        "sha256": "721280c92a2678445bf99d2a39e036f505974c93484076e6e18526c7a740a5e6"
+        "sha256": "eec25d314f28696174c7ab25a569466b97bee56257a316907815bda4de13cbe5"
       }
     },
     {

@@ -1,6 +1,7 @@
 #include "ESP/Defs.h"
 #include "CAN/Checksum.h"
 #include "Control/Lock.h"
+#include "ESP/Settings.h" // vehicleGeometryFollowGeneration (serial GEN, 2026-12-20)
 #include "UI/Analyzer.h"
 #include "CAN/CAN.h" // canTransmit (serial-lab UDS transactions on Bus 1)
 #include "CAN/Diag/UDS.h" // FAULTS / FAULTSCLR -> dtcTask (V11.00.5)
@@ -27,7 +28,7 @@
 //   FLOOR <0..100>      esp14MinFloorPct
 //   FIXHUNT <0|1>       Motor_11 BPK packing on/off
 //   QBIT <0|1>          Motor_11 MO_QBit_Motormomente (0x20 vs 0xA0)
-//   MODE <0..5>         state.mode (Stock/FWD/50:50/60:40/75:25/Expert)
+//   MODE <0..7>         state.mode (Stock/FWD/50:50/60:40/75:25/Expert/Factory Race/Factory Drift)
 //   CF <0..100>         drive the raw lock request directly (learn-style),
 //                       bypassing mode/lockTarget - the lock request for sweeps
 //   CF OFF              release the direct request, back to normal control
@@ -826,9 +827,9 @@ static void labHandleLine(char *line)
   }
   else if (strcmp(line, "MODE") == 0)
   {
-    if (!labArgInt(arg, v) || v < 0 || v > 5)
+    if (!labArgInt(arg, v) || v < 0 || v >= openHaldexMode_t_MAX)
     {
-      Serial.println("ERR,MODE needs 0..5");
+      Serial.println("ERR,MODE needs 0..7");
       return;
     }
     // Same rules as the web / buttons (requestMode, IO/IO.cpp): refused while the
@@ -836,7 +837,7 @@ static void labHandleLine(char *line)
     // The reply carries the mode actually set.
     if (!requestMode((uint8_t)v))
     {
-      Serial.println("ERR,MODE controller disabled");
+      Serial.println("ERR,MODE controller disabled, or a factory mode without a Magna / in Standalone");
       return;
     }
     Serial.printf("OK,MODE,%u\n", (unsigned)state.mode);
@@ -989,11 +990,43 @@ static void labHandleLine(char *line)
       magnaInit(); // V12.00.0: neutral Magna state before the frame task runs it
     // Note: moving to/from 21 (Volvo P2 Gen2, 250 kbit/s) saves the generation and
     // restarts the controller ~2 s later, so unlike the others it does persist.
+    // 2026-12-20 (Kuga bench): same follow-ups as the web / ESP-NOW pick - untouched geometry follows
+    // the new generation's car and the old unit's learn table is dropped
+    vehicleGeometryFollowGeneration(haldexGeneration, (uint8_t)v);
+    if ((uint8_t)v != haldexGeneration && !haldexLearnActive)
+      learnTableForget();
     haldexGeneration = (uint8_t)v;
     magnaGenerationPicked(haldexGeneration); // V12.00.3: a Haldex generation picked by hand ends a Magna hold
     udsApplyDefaultIds();
     Serial.printf("OK,GEN,%u,DIAGID,%03lX,%03lX\n", (unsigned)haldexGeneration,
                   (unsigned long)udsHaldexReqId, (unsigned long)udsHaldexRespId);
+  }
+  else if (strcmp(line, "LEARN") == 0)
+  {
+    // 2026-12-20 (Kuga bench, no Wi-Fi to the PC): LEARN START | CANCEL | (none = status).
+    // Same checks as POST /api/learn/start. Status: OK,LEARN,<active>,<step>,<cf>,<valid>,<eng now>
+    // then LT,<cf>,<learned %> for each entry when a table is held.
+    while (*arg == ' ') arg++;
+    if (strncasecmp(arg, "START", 5) == 0)
+    {
+      if (!hasCANHaldex) { Serial.println("ERR,LEARN no Haldex CAN data"); return; }
+      if (const char *why = learnNotPossibleReason()) { Serial.printf("ERR,LEARN %s\n", why); return; }
+      if (longLearnActive || haldexLearnActive) { Serial.println("ERR,LEARN already running"); return; }
+      startHaldexLearn();
+      Serial.println("OK,LEARN,START");
+      return;
+    }
+    if (strncasecmp(arg, "CANCEL", 6) == 0)
+    {
+      if (longLearnActive) { Serial.println("ERR,LEARN Long Learn is running"); return; }
+      haldexLearnCancel = true;
+      Serial.println("OK,LEARN,CANCEL");
+      return;
+    }
+    if (haldexLearnTableValid && !haldexLearnActive)
+      for (uint8_t i = 0; i <= 100; i++) Serial.printf("LT,%u,%u\n", (unsigned)i, (unsigned)haldexLearnTable[i]);
+    Serial.printf("OK,LEARN,%u,%u,%u,%u,%u\n", (unsigned)(haldexLearnActive ? 1 : 0), (unsigned)haldexLearnStep,
+                  (unsigned)haldexLearnCF, (unsigned)(haldexLearnTableValid ? 1 : 0), (unsigned)receivedHaldexEngagement);
   }
   else if (strcmp(line, "SA") == 0)
   {
@@ -1349,7 +1382,7 @@ static void labHandleLine(char *line)
                    " GEN SA ANALYZER RXIDS RXCLR DIAGID UDSRAW UDSFD UDSTO DTC DTCCLR SESS TP TXADD TXDEL TXCLR TXS TXMUTE MON TX TX0"
                    " BOARD FDSTAT FDRATE FDTX FDMON HELP");
   }
-  else
+  else if (!magnaLabCommand(line, arg)) // V12.00.6: bench commands kept with the generation 60 / 61 files
   {
     Serial.printf("ERR,unknown,%s\n", line);
   }

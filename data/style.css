@@ -693,6 +693,9 @@ input[type="file"]::file-selector-button:hover { background: rgba(36, 209, 196, 
   cursor: pointer;
   transition: color .2s, border-color .2s, background .2s;
 }
+.split-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 6px; }
+.split-grid .btn-secondary { padding-left: 4px; padding-right: 4px; }
+.split-grid .btn-secondary.active { background: rgba(36, 209, 196, .18); color: var(--accent); border-color: var(--accent); }
 .mode-btn:hover { color: var(--text); border-color: var(--accent); }
 .mode-btn.active { background: rgba(36, 209, 196, .18); color: var(--accent); border-color: var(--accent); }
 .engagement-display { margin-top: 8px; }
@@ -705,6 +708,8 @@ input[type="file"]::file-selector-button:hover { background: rgba(36, 209, 196, 
 .mt-fill { height: 100%; width: 0%; background: var(--accent); transition: width .3s; }
 .mt-fill-r { background: var(--accent-2); }
 .mt-req { position: absolute; top: 0; bottom: 0; left: 0; width: 3px; margin-left: -1px; background: var(--text); transition: left .2s; }
+/* Drift Test: simulated steering angle, 0 in the middle */
+.mt-centre { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--line); }
 .mt-num { flex: none; min-width: 92px; text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .engagement-bar { position: relative; height: 22px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
 .engagement-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), #1fa89e); transition: width .3s; }

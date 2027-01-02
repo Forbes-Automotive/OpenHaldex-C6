@@ -484,6 +484,7 @@ void standaloneFramesTask(void *arg)
     Gen1_releaseCeiling(ownFramesActive() && haldexGeneration == 1 && gen1CeilingRequestActive());
     testerStreamTick(); // V12.00.2: Gen2 0x6C8 = 01 while the KWP task starts the engineering stream (any mode)
     magnaVinTick();     // V12.00.3: Magna in a car - our VIN_01 (its own VIN), every mode but Controller Disabled
+    magnaStockTick();   // V12.00.11: Magna in a car that never had one - what Stock needs
     if (!ownFramesActive())
     {
       FordKuga_releaseOverride(); // V11.00.11: re-arms the Kuga's one-shot 0x6F1 release for the next start

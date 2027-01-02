@@ -25,6 +25,16 @@ uint8_t lockGateBlocking();
 // built from mirrored engagement (the stuck-at-100% feedback loop).
 int getForcedModeValue();
 
+// What is forcing the mode. The numbers go to the gauges (OHX_FORCED_* in include/ohx_proto.h, 0x6B0 byte 5).
+#define FORCED_BY_NONE 0
+#define FORCED_BY_ESP 1        // ESP / traction control off
+#define FORCED_BY_HAZARD 2
+#define FORCED_BY_BUTTON 3     // external button
+#define FORCED_BY_DRIVE_MODE 4 // the car's drive mode select
+
+// The mode running right now, a forced one included, and what forces it. This is what the gauges are told.
+uint8_t getModeInForce(uint8_t &forcedBy);
+
 // The mode the car's drive mode select is forcing right now (0..5), or -1 when the
 // feature is off, the drive profile hasn't been read in the last 3 s, or that
 // profile is set to N/A. Lowest priority: TC / hazards / external button win.
@@ -61,6 +71,7 @@ uint8_t gen2DemandValue(uint8_t fullValue);      // Motor_1 b1/b5, Bremse_3 slip
 // in the block table go through in normal mode and are held back in
 // standalone, except during Long Learn (unlistedPassMode) and the IDs Long
 // Learn found cut the lock (heldBackIds - never passed).
+uint8_t factoryModeInUse(); // V12.00.10: MODE_FACTORY_RACE / _DRIFT while one is in use (force triggers applied), else 0
 bool stockEffective();    // effective mode is Stock (force triggers applied), or Expert sitting in a PT area
 bool expertPtActive();   // V11.00.12: Expert is the mode in use and the live point is in a PT area of the map
 bool ownFramesActive();  // our frames are going to the Haldex right now

@@ -1,6 +1,8 @@
 let currentEditCell = null; // global flag for current editted cell
 
-const MODE_NAMES = ["Stock", "FWD", "50:50", "60:40", "75:25", "Expert"]; // mode names as Strings
+const MODE_NAMES = ["Stock", "FWD", "50:50", "60:40", "75:25", "Expert", "Factory Race", "Factory Drift"]; // mode names as Strings
+const FACTORY_MODE_FIRST = 6; // Factory Race, Factory Drift: Magna only
+let _factoryModes = false;
 
 // MQB drive mode select ("Charisma"). Numbers from the MQB K-matrix and jilleb/MQB-FPA
 // (https://github.com/jilleb/MQB-FPA). Drive profiles: what the driver picked (Charisma_07).
@@ -330,6 +332,9 @@ function updateVolvoSaabHint(gen) {
   // Magna TorquSplit card (V12.00.0)
   const magnaCard = document.getElementById("magnaCard");
   if (magnaCard) magnaCard.style.display = MAGNA_GENS.includes(gen) ? "" : "none";
+  const magnaSplitRow = document.getElementById("magnaSplitRow"); // V12.00.9 dashboard buttons
+  if (magnaSplitRow) magnaSplitRow.style.display = MAGNA_GENS.includes(gen) ? "" : "none";
+  showFactoryModes(MAGNA_GENS.includes(gen));
   if (MAGNA_GENS.includes(gen)) magnaRefresh();
   // Wheel Slip card (V11.00.12): only where the car's wheel speeds are decoded
   const slipCard = document.getElementById("wheelSlipCard");
@@ -1407,6 +1412,7 @@ function renderDriveModeTable() {
       const option = document.createElement("option");
       option.value = mode;
       option.textContent = MODE_NAMES[mode];
+      if (mode >= FACTORY_MODE_FIRST) option.className = "factory-mode";
       select.appendChild(option);
     }
 
@@ -1416,6 +1422,7 @@ function renderDriveModeTable() {
     select.addEventListener("change", saveDriveModeTable);
     table.appendChild(select);
   }
+  showFactoryModes(_factoryModes); // the rows are new
 }
 
 // A drive mode drop-down changed: send the whole table (it's only 12 numbers)
@@ -1738,6 +1745,15 @@ async function refreshLiveData() {
   isLiveRequestBusy = false;
 }
 
+// Factory Race / Factory Drift (V12.00.10): Magna only, in the mode buttons and every force-mode list
+function showFactoryModes(on) {
+  _factoryModes = on;
+  document.querySelectorAll(".factory-mode").forEach((el) => {
+    el.style.display = on ? "" : "none";
+    el.disabled = !on; // iOS ignores a hidden option
+  });
+}
+
 // initialise mode buttons
 function initModeButtons() {
   const buttons = document.querySelectorAll(".mode-btn");
@@ -1754,6 +1770,12 @@ function initModeButtons() {
       // Guard: Stock unavailable in standalone (no chassis CAN to read from)
       if (mode === 0 && _isStandalone) {
         showNotification("Stock mode is unavailable in Standalone — no chassis CAN to read from", "error");
+        return;
+      }
+
+      // Guard: the factory modes need the car's own frames
+      if (mode >= FACTORY_MODE_FIRST && _isStandalone) {
+        showNotification("Factory modes need the car's CAN - not available in Standalone", "error");
         return;
       }
 
@@ -4540,7 +4562,7 @@ const BACKUP_GENERAL_KEYS = [
   "longLearnNotes", "bleEnabled",
   // V12.00.0 Magna TorquSplit
   "magnaTorqueMode", "magnaAddPct", "magnaThrAddOn", "magnaThrAddPct", "magnaThrAddStart",
-  "magnaSteerAddOn", "magnaSteerAddPct", "magnaSteerAddStart", "magnaSteerAddFull", "magnaSteerAddOutside",
+  "magnaSplitMode", "magnaSplitPct", "magnaSplitEase", // V12.00.7 (replaced the steering add)
 ];
 
 function initBackupRestore() {
@@ -5737,8 +5759,10 @@ function magnaRender(data) {
     }
   }
   const addNow = document.getElementById("magnaAddNow");
+  const sign = (v) => (v < 0 ? "\u2212" + -v : "+" + v);
   if (addNow) addNow.textContent = data && typeof data.addLeft === "number"
-    ? "Adding now: left +" + data.addLeft + " %, right +" + data.addRight + " %"
+    ? "Adding now: left " + sign(data.addLeft) + " %, right " + sign(data.addRight) + " % \u00b7 Lateral g: " +
+      (typeof data.lateralG === "number" ? data.lateralG.toFixed(2) : "not seen")
     : "Adding now: --";
   const busy = !!(data && data.unit && data.unit.state === "busy");
   const canSwitch = !!(data && data.fdBoard) && !busy;
@@ -5751,6 +5775,7 @@ function magnaRender(data) {
   const fdHint = document.getElementById("magnaBusFdHint");
   if (fdHint) fdHint.style.display = data && data.fdBoard ? "none" : "";
   magnaTestRender(data);
+  magnaSweepRender(data);
   const status = document.getElementById("magnaUnitStatus");
   if (status && data) {
     if (busy) status.textContent = "Working - don't switch off...";
@@ -5770,7 +5795,7 @@ async function magnaRefresh() {
   }
   magnaRender(data);
   const busy = !!(data && data.unit && data.unit.state === "busy");
-  _magnaPollTimer = setTimeout(magnaRefresh, (busy || _magnaTestOn) ? 400 : 1000);
+  _magnaPollTimer = setTimeout(magnaRefresh, _magnaSweepOn ? 250 : (busy || _magnaTestOn) ? 400 : 1000);
 }
 
 async function magnaUnitStart(action) {
@@ -5830,6 +5855,7 @@ async function magnaTestSend() {
 function magnaTestStart() {
   if (!confirm("Start the Side Test?\n\nEach clutch goes to the % set here, over the mode. Car stopped or on a lift.\n" +
                "It stops when you press Stop or leave the page.")) return;
+  magnaSweepStop();
   _magnaTestOn = true;
   magnaTestButton();
   magnaTestSend();
@@ -5965,17 +5991,111 @@ function initMagnaTest() {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") leave(); });
 }
 
+// Drift Test (V12.00.9): the firmware sweeps a simulated corner; the page only starts it, keeps it alive every
+// second and shows it. Changing a setting while it runs starts a new sweep.
+let _magnaSweepOn = false;
+let _magnaSweepTimer = null;
+const MAGNA_SWEEP_DEG_FULL = 180; // the angle bar's end
+
+function magnaSweepBoxes() {
+  const kind = document.getElementById("magnaSweepKind");
+  const box = document.getElementById("magnaSweepLockBox");
+  if (kind && box) box.style.display = parseInt(kind.value) <= 2 ? "" : "none"; // factory: the unit picks its own lock
+}
+
+async function magnaSweepSend(start) {
+  if (!_magnaSweepOn) return;
+  const opp = document.getElementById("magnaSweepOpp");
+  const r = await fetchJson("/api/magna/sweep/run" + (start
+    ? "?start=1&kind=" + magnaTestValue("magnaSweepKind") + "&opposite=" + (opp && opp.checked ? 1 : 0) +
+      "&lock=" + magnaTestValue("magnaSweepLock") + "&seconds=" + magnaTestValue("magnaSweepSec")
+    : ""), { method: "POST" }).catch(() => null);
+  if (!_magnaSweepOn) return; // switched off while waiting
+  if (!r || r.ok === false) {
+    magnaSweepStop();
+    showNotification(r && r.error ? r.error : "Drift Test stopped - no answer", "error");
+  }
+}
+
+async function magnaSweepStart() {
+  if (!confirm("Start the Drift Test?\n\nBoth clutches move on their own. Bench or car on a lift.\n" +
+               "It stops when you switch it off or leave the page.")) { magnaSweepStop(); return; }
+  await magnaTestStop();
+  _magnaSweepOn = true;
+  await magnaSweepSend(true);
+  clearInterval(_magnaSweepTimer);
+  if (!_magnaSweepOn) return;
+  _magnaSweepTimer = setInterval(() => magnaSweepSend(false), 1000);
+  magnaRefresh();
+}
+
+function magnaSweepStop() {
+  const was = _magnaSweepOn;
+  _magnaSweepOn = false;
+  clearInterval(_magnaSweepTimer);
+  _magnaSweepTimer = null;
+  const sw = document.getElementById("magnaSweepOn");
+  if (sw) sw.checked = false;
+  if (was) fetchJson("/api/magna/sweep/stop", { method: "POST" }).catch(() => {});
+}
+
+function magnaSweepRender(data) {
+  const s = data && data.sweep;
+  const mark = document.getElementById("magnaSweepAngle");
+  const num = document.getElementById("magnaSweepAngleNum");
+  const status = document.getElementById("magnaSweepStatus");
+  const on = !!(s && s.on);
+  const deg = on ? s.steer : 0; // + = left, so left on the bar
+  if (mark) mark.style.left = (50 - Math.max(-1, Math.min(1, deg / MAGNA_SWEEP_DEG_FULL)) * 50) + "%";
+  if (num) num.textContent = on ? Math.abs(Math.round(deg)) + "\u00b0 " + (deg >= 0 ? "left" : "right") : "--";
+  if (!status) return;
+  if (!s) { status.textContent = "Side changes: --"; return; }
+  const pos = (h) => (h && typeof h.position === "number" ? h.position : "--");
+  status.textContent = "Side changes: " + s.swaps + " \u00b7 Lateral g: " + (on ? s.lateralG.toFixed(2) : "--") +
+    " \u00b7 Actuator: left " + pos(data.left) + ", right " + pos(data.right);
+}
+
+function initMagnaSweep() {
+  const sw = document.getElementById("magnaSweepOn");
+  const kind = document.getElementById("magnaSweepKind");
+  const opp = document.getElementById("magnaSweepOpp");
+  if (!sw || !kind || !opp) return;
+  sw.addEventListener("change", () => (sw.checked ? magnaSweepStart() : magnaSweepStop()));
+  kind.addEventListener("change", () => { magnaSweepBoxes(); magnaSweepSend(true); });
+  opp.addEventListener("change", () => magnaSweepSend(true));
+  ["magnaSweepLock", "magnaSweepSec"].forEach((id) => {
+    const el = document.getElementById(id);
+    const label = document.getElementById(id + "Value");
+    if (!el) return;
+    el.addEventListener("input", () => { if (label) label.textContent = el.value; });
+    el.addEventListener("change", () => magnaSweepSend(true));
+  });
+  magnaSweepBoxes();
+  const leave = () => { if (_magnaSweepOn) { navigator.sendBeacon && navigator.sendBeacon("/api/magna/sweep/stop"); magnaSweepStop(); } };
+  window.addEventListener("pagehide", leave);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") leave(); });
+}
+
 // Add Lock (V12.00.0): sliders show the value while dragging and save on release
-const MAGNA_ADD_RANGES = ["magnaAddPct", "magnaThrAddPct", "magnaThrAddStart", "magnaSteerAddPct", "magnaSteerAddStart", "magnaSteerAddFull"];
-const MAGNA_ADD_TOGGLES = ["magnaThrAddOn", "magnaSteerAddOn", "magnaSteerAddOutside"];
+const MAGNA_ADD_RANGES = ["magnaAddPct", "magnaThrAddPct", "magnaThrAddStart", "magnaSplitPct"];
+const MAGNA_ADD_TOGGLES = ["magnaThrAddOn", "magnaSplitEase"];
+const MAGNA_SPLIT_HINTS = [
+  "Moves lock to the outside wheel in a corner.",
+  "Outside wheel gets more. On opposite lock it swaps sides to calm the car.",
+  "As Corner +, but sharper.",
+  "Keeps the outside wheel loaded in a slide, opposite lock included.",
+];
 
 function magnaAddBoxes() {
   const thr = document.getElementById("magnaThrAddOn");
-  const steer = document.getElementById("magnaSteerAddOn");
+  const split = document.getElementById("magnaSplitMode");
   const thrBox = document.getElementById("magnaThrAddBox");
-  const steerBox = document.getElementById("magnaSteerAddBox");
+  const splitBox = document.getElementById("magnaSplitBox");
+  const splitHint = document.getElementById("magnaSplitHint");
   if (thrBox && thr) thrBox.style.display = thr.checked ? "" : "none";
-  if (steerBox && steer) steerBox.style.display = steer.checked ? "" : "none";
+  if (splitBox && split) splitBox.style.display = split.value !== "0" ? "" : "none";
+  if (split) document.querySelectorAll("[data-split]").forEach((b) => b.classList.toggle("active", b.dataset.split === split.value));
+  if (splitHint && split) splitHint.textContent = MAGNA_SPLIT_HINTS[parseInt(split.value)] || "";
 }
 
 function magnaShowAddSettings(data) {
@@ -5991,6 +6111,8 @@ function magnaShowAddSettings(data) {
     const el = document.getElementById(id);
     if (el && typeof data[id] === "boolean") el.checked = data[id];
   });
+  const split = document.getElementById("magnaSplitMode");
+  if (split && typeof data.magnaSplitMode === "number") split.value = String(data.magnaSplitMode);
   magnaAddBoxes();
 }
 
@@ -6010,7 +6132,19 @@ function initMagna() {
       saveSetting(id, el.checked);
     });
   });
+  const split = document.getElementById("magnaSplitMode");
+  if (split) split.addEventListener("change", () => {
+    magnaAddBoxes();
+    saveSetting("magnaSplitMode", parseInt(split.value));
+  });
+  document.querySelectorAll("[data-split]").forEach((b) => b.addEventListener("click", () => {
+    if (!split || split.value === b.dataset.split) return;
+    split.value = b.dataset.split;
+    split.dispatchEvent(new Event("change")); // saved by the select's own handler
+  }));
+  magnaAddBoxes();
   initMagnaTest();
+  initMagnaSweep();
   const map = { magnaUnitReadBtn: "read", magnaUnitClassicBtn: "classic", magnaUnitFdBtn: "fd", magnaCalibrateBtn: "calibrate" };
   Object.keys(map).forEach((id) => {
     const b = document.getElementById(id);

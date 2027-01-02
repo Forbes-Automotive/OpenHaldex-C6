@@ -218,6 +218,7 @@ void modeChangeExt();
 // apply the same rules). requestMode() returns false when the request was
 // rejected (out of range, or the controller is disabled).
 bool requestMode(uint8_t mode);
+bool modeAvailable(uint8_t mode);     // false = the factory modes where they can't work (not a Magna, or Standalone)
 void setControllerDisabled(bool disabled);
 void setStandaloneMode(bool on); // V11.00.12: standalone on while in Stock -> FWD
 
@@ -243,6 +244,8 @@ enum openHaldexMode_t
   MODE_6040,
   MODE_7525,
   MODE_EXPERT,
+  MODE_FACTORY_RACE,  // V12.00.10 gens 60 / 61, not Standalone: Stock, with the unit told the car is in this drive mode
+  MODE_FACTORY_DRIFT, // as above
   openHaldexMode_t_MAX // for validation
 };
 
@@ -250,7 +253,6 @@ struct openHaldexState_t
 {
   openHaldexMode_t mode;
   uint8_t pedalThreshold;
-  bool modeOverride;
 };
 
 // Values received from Haldex CAN
@@ -317,6 +319,9 @@ extern bool receivedLockRequestValid; // Gen5 0CQ: Allrad_03 (0x118) b1 bit 6 [K
 // values received from Chassis CAN
 extern float receivedPedalValue;
 extern uint16_t receivedVehicleSpeed;
+extern volatile float receivedLateralG;    // V12.00.7: measured lateral accel, g, + = left turn (ESP_02 / its CAN FD twin)
+extern volatile uint32_t receivedLateralMs; // millis() of the last valid one (0 = never)
+void chsLateralG(uint8_t validityByte, uint8_t raw); // CAN/Chassis.cpp
 extern uint16_t receivedVehicleRpm;
 extern bool receivedKl15;          // MQB ZAS_Kl_15 (ignition on), from Klemmen_Status_01
 extern uint32_t lastKl15Ms;         // millis() of the last Klemmen_Status_01; 0 = never seen
@@ -550,12 +555,15 @@ extern uint8_t magnaAddPct;                // fixed add, 0..100 % (persisted, 0 
 extern bool magnaThrAddOn;                 // throttle add on
 extern uint8_t magnaThrAddPct;             // throttle add at full throttle, 0..100 %
 extern uint8_t magnaThrAddStart;           // throttle % where the throttle add starts (0..95), linear to 100 %
-extern bool magnaSteerAddOn;               // steering add on
-extern uint8_t magnaSteerAddPct;           // steering add at magnaSteerAddFull degrees, 0..100 %
-extern uint16_t magnaSteerAddStart;        // steering angle (deg) where the steering add starts
-extern uint16_t magnaSteerAddFull;         // steering angle (deg) where the steering add is complete
-extern bool magnaSteerAddOutside;          // steering add to the outside wheel only (false = both halves)
-extern volatile uint8_t magnaAddNow[2];    // add % applied this cycle: [0] left, [1] right (display)
+// Corner split (V12.00.7, replaced the steering add): moves lock to the outside wheel as the unit's own strategy does
+#define MAGNA_SPLIT_OFF 0
+#define MAGNA_SPLIT_CORNER 1               // follows steering x speed
+#define MAGNA_SPLIT_RACE 2                 // the same, sharper
+#define MAGNA_SPLIT_DRIFT 3                // holds the outside wheel by measured lateral g, opposite lock included
+extern uint8_t magnaSplitMode;             // MAGNA_SPLIT_* (persisted, 0 = off)
+extern uint8_t magnaSplitPct;              // strength, 0..100 % of the unit's own split
+extern bool magnaSplitEase;                // take the same amount off the inside wheel (as the unit does)
+extern volatile int8_t magnaAddNow[2];     // change to the mode's lock % this cycle: [0] left, [1] right, negative = eased (display)
 extern volatile uint8_t magnaApplied[2];   // applied lock per half, [0] left, [1] right (MAGNA_FEEDBACK_NONE until seen)
 extern volatile uint32_t magnaStatusMs[2]; // millis() of the last status frame per half (0 = never)
 extern volatile uint8_t magnaOutWin[4];    // our last request: min L, max L, min R, max R
@@ -591,6 +599,25 @@ extern volatile bool magnaCalActive;       // calibration running: both clutches
 extern volatile uint8_t magnaTestPct[2];   // [0] left, [1] right, 0..100 %
 extern volatile uint32_t magnaTestMs;      // millis() of the last keep-alive (0 = off)
 bool magnaTestActive();                    // a Side Test is running now (CAN/Standalone/VAG_Magna.cpp)
+// Drift Test (V12.00.9): a simulated corner that swings left and right by itself. Standalone only, never saved; the
+// web page keeps it alive like the Side Test.
+#define MAGNA_SWEEP_CORNER 0         // our own corner splits
+#define MAGNA_SWEEP_RACE 1
+#define MAGNA_SWEEP_DRIFT 2
+#define MAGNA_SWEEP_FACTORY_NORMAL 3 // the unit's own strategy in that drive profile
+#define MAGNA_SWEEP_FACTORY_RACE 4
+#define MAGNA_SWEEP_FACTORY_DRIFT 5
+struct MagnaSweepInfo
+{
+  bool on;
+  float steerDeg; // simulated steering angle, + = left
+  float latG;     // simulated lateral g, + = left turn
+  uint16_t swaps; // times the unit moved the load to the other side
+};
+const char *magnaSweepRun(bool start, uint8_t kind, bool opposite, uint8_t lockPct, uint16_t periodMs); // nullptr = OK
+void magnaSweepStop();
+void magnaSweepInfo(MagnaSweepInfo &info);
+bool magnaLabCommand(const char *cmd, const char *arg); // V12.00.6: serial lab bench commands for these generations - true = handled
 extern char magnaVin[18];                  // the VIN both halves hold (read at every start, both modes); "" = not read / halves
                                            // disagree / blank (new unit) - then no VIN_01 of ours and the car's passes untouched
 extern char magnaVinUnit[2][18];           // V12.00.3: the VIN each half answered with, [0] left / [1] right ("" = no answer / blank)
@@ -618,6 +645,7 @@ bool magnaIdRequestId(uint32_t id, bool ext); // one of the Magna's diagnostic r
 bool magnaNoteBus1(uint32_t id, bool ext, uint8_t len, bool fd); // every Bus 1 frame; true = reply to our background
                                            // check (keep it off Bus 0)
 void magnaVinTick();                       // passthrough: our VIN_01 to the unit, every mode (frame task, any mode)
+void magnaStockTick();                     // V12.00.11: Stock in a car that never had this unit (frame task, any mode)
 // ---- The car's own VIN (V12.00.3, display only): VIN_01 0x6B4 (MQB) / 0x65F (PQ), three muxed parts ----
 extern char carVin[18];                    // "" = not seen (all three parts, 17 valid VIN characters)
 extern volatile uint32_t carVinMs;         // millis() of the last complete VIN (0 = never)
@@ -1332,6 +1360,10 @@ inline const char *getOpenhaldexModeString(openHaldexMode_t mode)
     return "7525";
   case MODE_EXPERT:
     return "EXPERT";
+  case MODE_FACTORY_RACE:
+    return "FACTORY RACE";
+  case MODE_FACTORY_DRIFT:
+    return "FACTORY DRIFT";
   default:
     return "UNKNOWN";
     break;

@@ -577,7 +577,7 @@ static void statusOutgoing(AsyncWebServerRequest *request)
         }
 
         uint8_t blocking = 0; // LOCK_GATE_* bits, 0 = nothing blocking
-        if (modeInUse != MODE_STOCK && modeInUse != MODE_FWD && !expertPtActive()) // a PT area is Stock: no reason to give
+        if (modeInUse != MODE_STOCK && modeInUse != MODE_FWD && modeInUse < MODE_FACTORY_RACE && !expertPtActive()) // a PT area is Stock: no reason to give
         {
             blocking = lockGateBlocking();
         }
@@ -1038,11 +1038,9 @@ static void settingsOutgoing(AsyncWebServerRequest *request)
     data["magnaThrAddOn"] = magnaThrAddOn;
     data["magnaThrAddPct"] = magnaThrAddPct;
     data["magnaThrAddStart"] = magnaThrAddStart;
-    data["magnaSteerAddOn"] = magnaSteerAddOn;
-    data["magnaSteerAddPct"] = magnaSteerAddPct;
-    data["magnaSteerAddStart"] = magnaSteerAddStart;
-    data["magnaSteerAddFull"] = magnaSteerAddFull;
-    data["magnaSteerAddOutside"] = magnaSteerAddOutside;
+    data["magnaSplitMode"] = magnaSplitMode; // V12.00.7: 0 off, 1 corner, 2 race, 3 drift
+    data["magnaSplitPct"] = magnaSplitPct;
+    data["magnaSplitEase"] = magnaSplitEase;
     data["backupLayout"] = BACKUP_LAYOUT; // V11.00.14: /api/backup exists (the page checks before using it)
 
     // bools
@@ -1320,14 +1318,10 @@ static void settingsIncoming(AsyncWebServerRequest *request, const String &body)
         if (num("magnaAddPct", 0, 100, v)) magnaAddPct = (uint8_t)v;
         if (num("magnaThrAddPct", 0, 100, v)) magnaThrAddPct = (uint8_t)v;
         if (num("magnaThrAddStart", 0, 95, v)) magnaThrAddStart = (uint8_t)v;
-        if (num("magnaSteerAddPct", 0, 100, v)) magnaSteerAddPct = (uint8_t)v;
-        if (num("magnaSteerAddStart", 0, 540, v)) magnaSteerAddStart = (uint16_t)v;
-        if (num("magnaSteerAddFull", 1, 600, v)) magnaSteerAddFull = (uint16_t)v;
-        if (magnaSteerAddFull <= magnaSteerAddStart)
-            magnaSteerAddFull = magnaSteerAddStart + 1;
+        if (num("magnaSplitMode", MAGNA_SPLIT_OFF, MAGNA_SPLIT_DRIFT, v)) magnaSplitMode = (uint8_t)v;
+        if (num("magnaSplitPct", 0, 100, v)) magnaSplitPct = (uint8_t)v;
         if (data["magnaThrAddOn"].is<bool>()) magnaThrAddOn = data["magnaThrAddOn"].as<bool>();
-        if (data["magnaSteerAddOn"].is<bool>()) magnaSteerAddOn = data["magnaSteerAddOn"].as<bool>();
-        if (data["magnaSteerAddOutside"].is<bool>()) magnaSteerAddOutside = data["magnaSteerAddOutside"].as<bool>();
+        if (data["magnaSplitEase"].is<bool>()) magnaSplitEase = data["magnaSplitEase"].as<bool>();
     }
 
     // Drive mode select: on/off
@@ -2059,6 +2053,10 @@ void setupAPI()
                      data["torqueMode"] = magnaTorqueMode;
                      data["addLeft"] = magnaAddNow[0];
                      data["addRight"] = magnaAddNow[1];
+                     if (receivedLateralMs != 0 && (uint32_t)(millis() - receivedLateralMs) <= 500)
+                         data["lateralG"] = receivedLateralG; // V12.00.7: Drift + needs it
+                     else
+                         data["lateralG"] = nullptr;
                      data["vin"] = magnaVin;            // the VIN sent in VIN_01 ("" = none sent)
                      data["vinLeft"] = magnaVinUnit[0]; // V12.00.3: each half's own VIN ("" = no answer / blank)
                      data["vinRight"] = magnaVinUnit[1];
@@ -2070,6 +2068,21 @@ void setupAPI()
                      test["on"] = magnaTestActive();
                      test["left"] = magnaTestPct[0];
                      test["right"] = magnaTestPct[1];
+                     MagnaSweepInfo sw; // Drift Test (V12.00.9)
+                     magnaSweepInfo(sw);
+                     JsonObject sweep = data["sweep"].to<JsonObject>();
+                     sweep["on"] = sw.on;
+                     sweep["steer"] = sw.steerDeg;
+                     sweep["lateralG"] = sw.latG;
+                     sweep["swaps"] = sw.swaps;
+                     for (uint8_t h = 0; h < 2; h++) // actuator position: Live Diagnostics only
+                     {
+                         const int16_t pos = magnaLive.actPos[h];
+                         if (liveDiagEnabled && magnaLive.connected[h] && pos != MAGNA_LIVE_NONE_S16)
+                             data[halves[h]]["position"] = pos;
+                         else
+                             data[halves[h]]["position"] = nullptr;
+                     }
                      static const char *states[] = {"idle", "busy", "done", "error"};
                      JsonObject unit = data["unit"].to<JsonObject>();
                      unit["state"] = states[magnaUnitState & 0x03];
@@ -2095,6 +2108,7 @@ void setupAPI()
         }
         magnaUnitMsg[0] = 0;
         magnaTestMs = 0; // a unit job ends a Side Test
+        magnaSweepStop(); // ... and a Drift Test
         magnaUnitState = MAGNA_UNIT_BUSY;
         magnaUnitRequest = action;
         resp["ok"] = true;
@@ -2140,6 +2154,7 @@ void setupAPI()
                              magnaTestPct[h] = (uint8_t)(v < 0 ? 0 : (v > 100 ? 100 : v));
                          }
                      }
+                     magnaSweepStop(); // one test at a time
                      uint32_t now = millis();
                      magnaTestMs = now ? now : 1;
                      resp["ok"] = true;
@@ -2148,6 +2163,40 @@ void setupAPI()
                  {
                      magnaTestMs = 0;
                      magnaTestPct[0] = magnaTestPct[1] = 0;
+                     JsonDocument resp;
+                     resp["ok"] = true;
+                     sendJSON(request, 200, resp); });
+
+    // V12.00.9 Drift Test: POST /api/magna/sweep/run?start=1&kind=0..5&opposite=0|1&lock=10..100&seconds=4..20 starts it,
+    // without start = the page's keep-alive; POST /api/magna/sweep/stop ends it. Never saved.
+    webServer.on("/api/magna/sweep/run", HTTP_POST, [](AsyncWebServerRequest *request)
+                 {
+                     auto num = [request](const char *key, long def, long lo, long hi) -> long
+                     {
+                         const long v = request->hasParam(key) ? request->getParam(key)->value().toInt() : def;
+                         return v < lo ? lo : (v > hi ? hi : v);
+                     };
+                     const char *err = nullptr;
+                     if (!isMagnaGeneration(haldexGeneration))
+                         err = "Select a Magna generation first";
+                     else if (!magnaAvailable(haldexGeneration))
+                         err = "Generation 61 needs the CAN FD board";
+                     else if (magnaUnitState == MAGNA_UNIT_BUSY || magnaUnitRequest != 0)
+                         err = "Busy - try again in a moment";
+                     else
+                         err = magnaSweepRun(num("start", 0, 0, 1) != 0, (uint8_t)num("kind", MAGNA_SWEEP_DRIFT, 0, MAGNA_SWEEP_FACTORY_DRIFT),
+                                             num("opposite", 0, 0, 1) != 0, (uint8_t)num("lock", 50, 10, 100),
+                                             (uint16_t)(num("seconds", 8, 4, 20) * 1000));
+                     if (err)
+                         magnaSweepStop();
+                     JsonDocument resp;
+                     resp["ok"] = (err == nullptr);
+                     if (err)
+                         resp["error"] = err;
+                     sendJSON(request, 200, resp); });
+    webServer.on("/api/magna/sweep/stop", HTTP_POST, [](AsyncWebServerRequest *request)
+                 {
+                     magnaSweepStop();
                      JsonDocument resp;
                      resp["ok"] = true;
                      sendJSON(request, 200, resp); });

@@ -68,7 +68,18 @@ static bool lockEnabled()
 static int modeInUse()
 {
   const int forced = getForcedModeValue();
-  return (forced >= 0) ? forced : (int)state.mode;
+  const int mode = (forced >= 0) ? forced : (int)state.mode;
+  if (mode >= MODE_FACTORY_RACE && !modeAvailable((uint8_t)mode))
+  {
+    return MODE_STOCK; // a factory mode left over from a Magna, or a trigger set to one in Standalone
+  }
+  return mode;
+}
+
+uint8_t factoryModeInUse()
+{
+  const int mode = modeInUse();
+  return (mode == MODE_FACTORY_RACE || mode == MODE_FACTORY_DRIFT) ? (uint8_t)mode : 0;
 }
 
 // How much of the steering-angle lock reduction the throttle cancels (0-100 %).
@@ -97,6 +108,14 @@ static float getSteeringThrottleOverride()
 
   float range = fullPercent - startPercent; // always above 0 here (throttle is between the two)
   return (throttle - startPercent) * 100.0f / range;
+}
+
+// 2026-12-20 (Kuga bench, real coupling): the 8V41 reports MEASURED clutch torque, but parked its pump only
+// pre-charges (~5 bar, ~8 % of full) - the clamp pressure comes from wheel slip. A parked Learn tops out at ~8 %
+// and would send every request above that to CF 100, so on this unit Learn is refused and a stored table ignored.
+static bool learnBlockedForUnit()
+{
+  return haldexGeneration == GEN_FORD_KUGA && !kugaVariant9V4N;
 }
 
 // Gen4 / 0AY: the request tops out at 0xFD, then 100 % jumps to the unit's whole capacity (capacityLockByte).
@@ -557,12 +576,9 @@ int getDriveModeForcedValue()
 // the others are something the driver does on purpose right now.
 // Exposed so the inline gateway (parseCANChs) can detect "effective mode is
 // Stock" and pass frames through untouched instead of editing them.
-int getForcedModeValue()
+static int findForcedMode(uint8_t &forcedBy)
 {
-  if (!(extBtnForceMode || tcForceMode || hazardForceMode))
-  {
-    return getDriveModeForcedValue(); // no button triggers turned on: only the drive mode can force
-  }
+  forcedBy = FORCED_BY_NONE;
 
   struct TriggerCheck
   {
@@ -593,10 +609,34 @@ int getForcedModeValue()
     const uint8_t idx = priorityOrders[priority][i];
     if (triggers[idx].enabled && triggers[idx].flag)
     {
+      forcedBy = idx + 1; // FORCED_BY_ESP / _HAZARD / _BUTTON are in the same order as triggers[]
       return triggers[idx].value;
     }
   }
-  return getDriveModeForcedValue(); // no button trigger active: the drive mode select comes last
+  const int driveModeForced = getDriveModeForcedValue(); // no button trigger active: the drive mode select comes last
+  if (driveModeForced >= 0)
+  {
+    forcedBy = FORCED_BY_DRIVE_MODE;
+  }
+  return driveModeForced;
+}
+
+int getForcedModeValue()
+{
+  uint8_t forcedBy; // not needed here
+  return findForcedMode(forcedBy);
+}
+
+// V12.00.12: what the gauges show. They were told the selected mode, so ESP off or the hazards forcing 50:50 still read Stock.
+uint8_t getModeInForce(uint8_t &forcedBy)
+{
+  if (disableController)
+  {
+    forcedBy = FORCED_BY_NONE;
+    return MODE_STOCK;
+  }
+  findForcedMode(forcedBy);
+  return (uint8_t)modeInUse(); // the same rules the lock uses
 }
 
 float getLockTargetAdjustment()
@@ -708,7 +748,7 @@ uint8_t lockRequestPercent()
     return 0; // a lock gate is holding lock off
   }
 
-  if (haldexLearnTableValid && !evenLockScaleActive())
+  if (haldexLearnTableValid && !learnBlockedForUnit() && !evenLockScaleActive())
   {
     return learnTableCorrectionFactor((uint8_t)lockTarget); // measured lock request -> engagement curve
   }
@@ -916,7 +956,7 @@ uint8_t getLockTargetAdjustedValue(uint8_t value, bool invert)
   }
 
   uint8_t correctionFactor = 0; // calculate correction factor based on learn table if valid, otherwise use a default formula to determine correction factor (which is not very accurate, but better than nothing)
-  if (haldexLearnTableValid)
+  if (haldexLearnTableValid && !learnBlockedForUnit())
   {
     correctionFactor = learnTableCorrectionFactor((uint8_t)lockTarget);
   }
@@ -1136,6 +1176,10 @@ uint8_t gen5Esp14LockRequestByte()
 // rpm while Learn runs (Kuga, Land Rover). The generations whose OEM mode edits nothing can only learn in standalone.
 const char *learnNotPossibleReason()
 {
+  if (learnBlockedForUnit())
+  {
+    return "Not needed on this unit - it builds lock from wheel slip, so it can't be learned parked";
+  }
   if (isStandalone)
   {
     return nullptr;
@@ -1586,9 +1630,9 @@ uint8_t gen1LossTorqueByte(uint8_t oemValue)
 bool stockEffective()
 {
   const int inUse = modeInUse();
-  if (inUse == MODE_STOCK)
+  if (inUse == MODE_STOCK || inUse == MODE_FACTORY_RACE || inUse == MODE_FACTORY_DRIFT)
   {
-    return true;
+    return true; // the factory modes are the car's own frames too: only the drive profile is changed on the way through
   }
   return expertPtUpdate(inUse == MODE_EXPERT);
 }

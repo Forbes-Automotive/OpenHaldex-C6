@@ -9,7 +9,7 @@
     <meta http-equiv="Expires" content="0">
 
     <title>OpenHaldex-C6</title>
-    <link rel="stylesheet" href="style.css?v=20261231b">
+    <link rel="stylesheet" href="style.css?v=20270101b">
 
     <!-- Favicons -->
     <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
@@ -58,6 +58,19 @@
                     <button class="mode-btn" data-mode="3">60:40</button>
                     <button class="mode-btn" data-mode="4">75:25</button>
                     <button class="mode-btn" data-mode="5">Expert</button>
+                    <button class="mode-btn factory-mode" data-mode="6" style="display:none;">Factory Race</button>
+                    <button class="mode-btn factory-mode" data-mode="7" style="display:none;">Factory Drift</button>
+                </div>
+                <!-- V12.00.9 Magna only: the Corner Split setting of the Magna card, as buttons -->
+                <div id="magnaSplitRow" style="display:none;margin-top:12px;">
+                    <span class="toggle-label">Corner Split</span>
+                    <div class="split-grid">
+                        <button class="btn-secondary" type="button" data-split="0">Off</button>
+                        <button class="btn-secondary" type="button" data-split="1">Corner +</button>
+                        <button class="btn-secondary" type="button" data-split="2">Race +</button>
+                        <button class="btn-secondary" type="button" data-split="3">Drift +</button>
+                    </div>
+                    <p class="hint">Not used in Stock, FWD or the Factory modes.</p>
                 </div>
                 <!--
                 <div class="current-mode">
@@ -612,37 +625,30 @@
                     <div class="slider-value"><span id="magnaThrAddStartValue">20</span> % throttle</div>
                 </div>
                 </div>
-                <div class="toggle-group">
-                    <label class="toggle">
-                        <input type="checkbox" id="magnaSteerAddOn">
-                        <span class="toggle-slider"></span>
-                        <span class="toggle-label">Add With Steering</span>
-                    </label>
+                <div class="brightness-row" style="margin-top:10px;">
+                    <span class="toggle-label">Corner Split</span>
+                    <select id="magnaSplitMode" class="input-select">
+                        <option value="0">Off</option>
+                        <option value="1">Corner +</option>
+                        <option value="2">Race +</option>
+                        <option value="3">Drift +</option>
+                    </select>
                 </div>
-                <div id="magnaSteerAddBox">
-                <div class="toggle-label" style="margin-top:8px;">Steering Add</div>
+                <p class="hint" id="magnaSplitHint"></p>
+                <div id="magnaSplitBox">
+                <div class="toggle-label" style="margin-top:8px;">Strength</div>
                 <div class="slider-container">
-                    <input type="range" id="magnaSteerAddPct" min="0" max="100" step="5" value="20" class="slider">
-                    <div class="slider-value"><span id="magnaSteerAddPctValue">20</span> %</div>
-                </div>
-                <div class="toggle-label" style="margin-top:8px;">Starts At</div>
-                <div class="slider-container">
-                    <input type="range" id="magnaSteerAddStart" min="0" max="360" step="5" value="15" class="slider">
-                    <div class="slider-value"><span id="magnaSteerAddStartValue">15</span> &deg;</div>
-                </div>
-                <div class="toggle-label" style="margin-top:8px;">Full At</div>
-                <div class="slider-container">
-                    <input type="range" id="magnaSteerAddFull" min="10" max="540" step="10" value="180" class="slider">
-                    <div class="slider-value"><span id="magnaSteerAddFullValue">180</span> &deg;</div>
+                    <input type="range" id="magnaSplitPct" min="0" max="100" step="5" value="100" class="slider">
+                    <div class="slider-value"><span id="magnaSplitPctValue">100</span> % of factory split</div>
                 </div>
                 <div class="toggle-group">
                     <label class="toggle">
-                        <input type="checkbox" id="magnaSteerAddOutside">
+                        <input type="checkbox" id="magnaSplitEase" checked>
                         <span class="toggle-slider"></span>
-                        <span class="toggle-label">Outside Wheel Only</span>
+                        <span class="toggle-label">Ease Inside Wheel</span>
                     </label>
                 </div>
-                    <p class="hint">Sends steering lock to the outside wheel. Check the direction on the car first.</p>
+                    <p class="hint">Takes the same amount off the inside wheel, as the factory does.</p>
                 </div>
                 <p class="hint" id="magnaAddNow">Adding now: --</p>
                 <!-- V12.00.0 Side Test: drive each clutch on its own (demonstration). Live only; the page keeps it
@@ -678,6 +684,51 @@
                     <button class="btn-secondary" id="magnaTestBtn" type="button">Start Side Test</button>
                 </div>
                 <p class="hint" id="magnaTestStatus"></p>
+                <!-- V12.00.9 Drift Test: the firmware sweeps a simulated corner; kept alive by the page like the Side Test -->
+                <h3>Drift Test</h3>
+                <p class="hint">Sweeps a simulated corner left and right. Bench only, Standalone on.</p>
+                <div class="brightness-row" style="margin-top:10px;">
+                    <span class="toggle-label">Show</span>
+                    <select id="magnaSweepKind" class="input-select">
+                        <option value="2">Ours: Drift +</option>
+                        <option value="1">Ours: Race +</option>
+                        <option value="0">Ours: Corner +</option>
+                        <option value="5">Factory: Drift</option>
+                        <option value="4">Factory: Race</option>
+                        <option value="3">Factory: Normal</option>
+                    </select>
+                </div>
+                <div class="toggle-group">
+                    <label class="toggle">
+                        <input type="checkbox" id="magnaSweepOpp" checked>
+                        <span class="toggle-slider"></span>
+                        <span class="toggle-label">Opposite Lock</span>
+                    </label>
+                </div>
+                <div id="magnaSweepLockBox">
+                <div class="toggle-label" style="margin-top:8px;">Lock</div>
+                <div class="slider-container">
+                    <input type="range" id="magnaSweepLock" min="10" max="100" step="5" value="50" class="slider">
+                    <div class="slider-value"><span id="magnaSweepLockValue">50</span> %</div>
+                </div>
+                </div>
+                <div class="toggle-label" style="margin-top:8px;">Sweep Time</div>
+                <div class="slider-container">
+                    <input type="range" id="magnaSweepSec" min="4" max="20" step="1" value="8" class="slider">
+                    <div class="slider-value"><span id="magnaSweepSecValue">8</span> s left to right and back</div>
+                </div>
+                <div class="toggle-group">
+                    <label class="toggle">
+                        <input type="checkbox" id="magnaSweepOn">
+                        <span class="toggle-slider"></span>
+                        <span class="toggle-label">Drift Test</span>
+                    </label>
+                </div>
+                <div class="mt-bars">
+                    <div class="mt-row"><span class="mt-name">Angle</span><div class="mt-bar"><div class="mt-centre"></div><div class="mt-req" id="magnaSweepAngle" style="left:50%"></div></div><span class="mt-num" id="magnaSweepAngleNum">--</span></div>
+                </div>
+                <p class="hint" id="magnaSweepStatus">Side changes: --</p>
+                <h3>Requested vs Unit</h3>
                 <!-- requested (white marker / dashed) vs what the unit reports applied (fill / solid), per half -->
                 <div class="mt-bars">
                     <div class="mt-row"><span class="mt-name">Left</span><div class="mt-bar"><div class="mt-fill" id="magnaTestActL"></div><div class="mt-req" id="magnaTestReqL"></div></div><span class="mt-num" id="magnaTestNumL">--</span></div>
@@ -891,6 +942,8 @@
                         <option value="3">60:40</option>
                         <option value="4">75:25</option>
                         <option value="5">Expert</option>
+                        <option class="factory-mode" value="6">Factory Race</option>
+                        <option class="factory-mode" value="7">Factory Drift</option>
                     </select>
                     <p class="hint">Force mode from the traction control button (CAN).</p>
 
@@ -906,6 +959,8 @@
                         <option value="3">60:40</option>
                         <option value="4">75:25</option>
                         <option value="5">Expert</option>
+                        <option class="factory-mode" value="6">Factory Race</option>
+                        <option class="factory-mode" value="7">Factory Drift</option>
                     </select>
                     <p class="hint">Force mode from the hazard lights (CAN).</p>
 
@@ -924,6 +979,8 @@
                             <option value="3">60:40</option>
                             <option value="4">75:25</option>
                             <option value="5">Expert</option>
+                            <option class="factory-mode" value="6">Factory Race</option>
+                            <option class="factory-mode" value="7">Factory Drift</option>
                         </select>
                     </div>
                     <p class="hint">Press: next mode. Hold: force the selected mode until released.</p>
@@ -1635,7 +1692,7 @@
             </section>
         </div>
 
-        <script src="./app.js?v=20261231b" type="text/javascript"></script>
+        <script src="./app.js?v=20270101b" type="text/javascript"></script>
         <!-- The device now serves app.js/style.css with Cache-Control: no-cache
              (ETag revalidation), so this ?v= no longer needs bumping. It was
              changed once to escape the year-long cache older builds handed out. -->

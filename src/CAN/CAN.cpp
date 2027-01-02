@@ -669,8 +669,9 @@ void broadcastOpenHaldex(void *arg)
     broadcastFrame.data[2] = (uint8_t)receivedHaldexEngagementRaw;
     broadcastFrame.data[3] = (uint8_t)lockTarget;
     broadcastFrame.data[4] = receivedVehicleSpeed;
-    broadcastFrame.data[5] = state.modeOverride;
-    broadcastFrame.data[6] = (uint8_t)state.mode;
+    uint8_t forcedBy;
+    broadcastFrame.data[6] = getModeInForce(forcedBy); // V12.00.12: a forced mode too (was always the selected one)
+    broadcastFrame.data[5] = forcedBy;                 // FORCED_BY_*, 0 = nothing forcing (was always 0)
     broadcastFrame.data[7] = (uint8_t)receivedPedalValue;
 
     canTransmit(CAN_BUS_0, &broadcastFrame);
